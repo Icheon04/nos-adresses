@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Nos adresses</title>
-<meta name="theme-color" content="#0f766e">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -12,150 +13,178 @@
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="vendor/leaflet.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div id="app">
-  <header class="topbar">
-    <div class="brand">
-      <span class="brand-dot" aria-hidden="true"></span>
-      <h1>Nos adresses</h1>
-      <span id="count" class="count"></span>
-    </div>
-    <div class="top-actions">
-      <button id="btn-view" class="icon-btn" type="button" aria-label="Afficher la liste">Liste</button>
-      <button id="btn-settings" class="icon-btn" type="button" aria-label="Réglages">Réglages</button>
-    </div>
-  </header>
+<div id="map" aria-label="Carte des adresses"></div>
+<div id="map-error" class="map-error" hidden></div>
 
+<!-- Barre flottante du haut -->
+<header class="top">
+  <div class="search glass">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="q" type="search" placeholder="Rechercher dans nos adresses" autocomplete="off" enterkeyhint="search">
+    <button id="btn-settings" class="avatar" type="button" aria-label="Réglages"></button>
+  </div>
   <nav id="filters" class="filters" aria-label="Filtrer par collection"></nav>
+  <div id="mode-banner" class="banner glass" hidden></div>
+</header>
 
-  <div id="mode-banner" class="banner" hidden></div>
-
-  <main class="stage">
-    <div id="map" aria-label="Carte des adresses"></div>
-    <section id="list" class="list" hidden aria-label="Liste des adresses"></section>
-  </main>
-
-  <button id="btn-add" class="fab" type="button">+ Ajouter un post</button>
-  <div id="place-hint" class="place-hint" hidden>Touchez la carte pour placer le repère <button type="button" id="btn-cancel-place">Annuler</button></div>
+<!-- Boutons flottants du bas -->
+<div class="bottom">
+  <button id="btn-list" class="pill glass" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/></svg><span id="count">0 lieu</span></button>
+  <button id="btn-locate" class="round glass" type="button" aria-label="Me localiser"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 21l8-4 8 4z" transform="rotate(45 12 12)"/></svg></button>
+  <button id="btn-add" class="round primary-round" type="button" aria-label="Ajouter un lieu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
 </div>
 
-<!-- Feuille : ajout / modification -->
-<div id="sheet-add" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="add-title">
+<div id="pick-hint" class="pick-hint glass" hidden>
+  <span>Touchez la carte pour placer le repère</span>
+  <button type="button" id="btn-cancel-pick">Annuler</button>
+</div>
+
+<!-- Liste -->
+<div id="sheet-list" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="list-title">
   <div class="sheet-card">
+    <div class="grabber" aria-hidden="true"></div>
+    <div class="sheet-head"><h2 id="list-title">Nos adresses</h2><button type="button" class="x" data-close aria-label="Fermer">✕</button></div>
+    <div id="list" class="list"></div>
+  </div>
+</div>
+
+<!-- Ajout / modification -->
+<div id="sheet-add" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="add-title">
+  <div class="sheet-card tall">
+    <div class="grabber" aria-hidden="true"></div>
     <div class="sheet-head">
-      <h2 id="add-title">Ajouter un post</h2>
-      <button type="button" class="close" data-close aria-label="Fermer">Fermer</button>
+      <button type="button" class="text-btn" data-close>Annuler</button>
+      <h2 id="add-title" class="center-title">Nouveau lieu</h2>
+      <button type="submit" form="form-add" class="text-btn strong" id="btn-save">Enregistrer</button>
     </div>
     <form id="form-add" autocomplete="off">
       <input type="hidden" id="f-id">
-      <label for="f-url">Lien du post ou du réel Instagram</label>
-      <div class="row">
-        <input id="f-url" type="url" inputmode="url" placeholder="https://www.instagram.com/p/…">
-        <button type="button" id="btn-paste" class="secondary">Coller</button>
+
+      <div class="group">
+        <label class="group-label" for="f-url">Post ou réel Instagram</label>
+        <div class="field-row">
+          <input id="f-url" type="url" inputmode="url" placeholder="Lien copié depuis Instagram">
+          <button type="button" id="btn-paste" class="mini">Coller</button>
+        </div>
+        <p id="url-msg" class="hint"></p>
       </div>
-      <p id="url-msg" class="hint"></p>
 
-      <label for="f-name">Nom du lieu</label>
-      <input id="f-name" type="text" required placeholder="Ex. Café Mira">
-
-      <label for="f-caption">Légende du post <span class="opt">(facultatif, aide à trouver l'adresse)</span></label>
-      <textarea id="f-caption" rows="2" placeholder="Collez ici la légende si l'adresse y figure"></textarea>
-      <p id="caption-msg" class="hint"></p>
-
-      <label for="f-address">Adresse</label>
-      <div class="row">
-        <input id="f-address" type="text" placeholder="12 rue des Martyrs, Paris">
-        <button type="button" id="btn-geocode" class="secondary">Chercher</button>
+      <div class="group">
+        <label class="group-label" for="f-search">Lieu</label>
+        <div id="place-picked" class="picked" hidden></div>
+        <div id="place-search">
+          <div class="field-row">
+            <input id="f-search" type="search" placeholder="Nom du lieu ou adresse" enterkeyhint="search">
+          </div>
+          <div id="suggestions" class="suggestions" role="listbox" aria-label="Lieux trouvés"></div>
+          <p id="search-msg" class="hint"></p>
+          <details class="caption-box">
+            <summary>Coller la légende du post pour trouver l'adresse</summary>
+            <textarea id="f-caption" rows="3" placeholder="Légende du post"></textarea>
+            <p id="caption-msg" class="hint"></p>
+          </details>
+          <button type="button" id="btn-pick" class="link">Placer le repère à la main</button>
+        </div>
+        <div id="name-wrap" hidden>
+          <label class="group-label sub" for="f-name">Nom affiché</label>
+          <input id="f-name" type="text">
+          <label class="group-label sub" for="f-address">Adresse</label>
+          <input id="f-address" type="text">
+        </div>
       </div>
-      <p id="geo-msg" class="hint"></p>
-      <div id="geo-results" class="geo-results"></div>
-      <button type="button" id="btn-pick-map" class="link-btn">Ou placer le repère à la main sur la carte</button>
 
-      <label for="f-collection">Collection</label>
-      <input id="f-collection" type="text" list="collections-list" placeholder="Restaurants, Bars, Week-end…">
-      <datalist id="collections-list"></datalist>
-
-      <label for="f-note">Note <span class="opt">(facultatif)</span></label>
-      <textarea id="f-note" rows="2" placeholder="Réserver le week-end, demander la terrasse…"></textarea>
-
-      <label class="check"><input id="f-visited" type="checkbox"> Déjà testé</label>
-
-      <div class="form-foot">
-        <span id="coords" class="coords"></span>
-        <button type="submit" class="primary" id="btn-save">Enregistrer</button>
+      <div class="group">
+        <span class="group-label">Collection</span>
+        <div id="coll-picker" class="coll-picker"></div>
+        <input id="f-collection" type="text" placeholder="Nouvelle collection" hidden>
       </div>
+
+      <div class="group">
+        <label class="group-label" for="f-note">Note</label>
+        <textarea id="f-note" rows="2" placeholder="Réserver, demander la terrasse…"></textarea>
+        <label class="switch-row" for="f-visited">Déjà testé <input id="f-visited" type="checkbox" role="switch"><span class="switch" aria-hidden="true"></span></label>
+      </div>
+      <p id="save-msg" class="hint"></p>
     </form>
   </div>
 </div>
 
-<!-- Feuille : détail -->
+<!-- Fiche -->
 <div id="sheet-detail" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="d-name">
-  <div class="sheet-card">
-    <div class="sheet-head">
-      <div>
-        <span id="d-collection" class="chip"></span>
-        <h2 id="d-name"></h2>
+  <div class="sheet-card tall detail">
+    <div id="d-photo" class="hero"><div class="grabber light" aria-hidden="true"></div><button type="button" class="x over" data-close aria-label="Fermer">✕</button></div>
+    <div class="detail-body">
+      <div class="d-meta"><span id="d-collection" class="tag"></span><span id="d-visited" class="tag ok" hidden>Déjà testé</span></div>
+      <h2 id="d-name"></h2>
+      <p id="d-sub" class="d-sub"></p>
+      <div class="actions">
+        <a id="d-go" class="action primary" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11 21 3l-8 18-2-8z"/></svg>Itinéraire</a>
+        <a id="d-insta" class="action" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r=".8"/></svg>Instagram</a>
+        <a id="d-gmaps" class="action" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>Google</a>
+        <button type="button" id="d-edit" class="action"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>Modifier</button>
       </div>
-      <button type="button" class="close" data-close aria-label="Fermer">Fermer</button>
-    </div>
-    <p id="d-address" class="d-address"></p>
-    <p id="d-note" class="d-note"></p>
-    <div class="d-actions">
-      <a id="d-directions" class="secondary btn" target="_blank" rel="noopener">Itinéraire</a>
-      <a id="d-insta" class="secondary btn" target="_blank" rel="noopener">Ouvrir sur Instagram</a>
-      <button type="button" id="d-edit" class="secondary">Modifier</button>
-    </div>
-    <div id="d-embed" class="embed"></div>
-    <div class="d-danger">
-      <button type="button" id="d-delete" class="danger-link">Supprimer ce lieu</button>
-      <span id="d-confirm" hidden>Supprimer pour de bon ? <button type="button" id="d-delete-yes" class="danger">Oui, supprimer</button> <button type="button" id="d-delete-no" class="link-btn">Non</button></span>
+      <div class="info">
+        <div id="d-address-row" class="info-row"><span class="k">Adresse</span><span id="d-address" class="v"></span></div>
+        <div id="d-hours-row" class="info-row" hidden><span class="k">Horaires</span><span id="d-hours" class="v"></span></div>
+        <div id="d-web-row" class="info-row" hidden><span class="k">Site</span><a id="d-web" class="v" target="_blank" rel="noopener"></a></div>
+        <div id="d-note-row" class="info-row" hidden><span class="k">Note</span><span id="d-note" class="v pre"></span></div>
+        <div id="d-by-row" class="info-row" hidden><span class="k">Ajouté par</span><span id="d-by" class="v"></span></div>
+      </div>
+      <button type="button" id="d-show-post" class="link">Afficher le post Instagram</button>
+      <div id="d-embed" class="embed"></div>
+      <div class="danger-zone">
+        <button type="button" id="d-delete" class="link danger">Supprimer ce lieu</button>
+        <div id="d-confirm" class="confirm" hidden>Supprimer pour de bon ?
+          <button type="button" id="d-delete-yes" class="mini danger-bg">Supprimer</button>
+          <button type="button" id="d-delete-no" class="mini">Garder</button>
+        </div>
+      </div>
     </div>
   </div>
 </div>
 
-<!-- Feuille : réglages / connexion -->
+<!-- Réglages -->
 <div id="sheet-settings" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="s-title">
-  <div class="sheet-card">
-    <div class="sheet-head">
-      <h2 id="s-title">Réglages</h2>
-      <button type="button" class="close" data-close aria-label="Fermer">Fermer</button>
+  <div class="sheet-card tall">
+    <div class="grabber" aria-hidden="true"></div>
+    <div class="sheet-head"><h2 id="s-title">Réglages</h2><button type="button" class="x" data-close aria-label="Fermer">✕</button></div>
+    <div class="group"><div id="s-account"></div>
+      <form id="form-login" hidden>
+        <p class="hint">Connectez-vous pour partager la carte entre vos deux téléphones.</p>
+        <input id="l-email" type="email" autocomplete="username" placeholder="E-mail" required>
+        <input id="l-pass" type="password" autocomplete="current-password" placeholder="Mot de passe" required>
+        <p id="login-msg" class="hint"></p>
+        <button type="submit" class="big">Se connecter</button>
+      </form>
     </div>
-    <div id="s-account"></div>
-    <form id="form-login" hidden>
-      <p class="hint">Connectez-vous pour partager la carte entre vos deux téléphones.</p>
-      <label for="l-email">E-mail</label>
-      <input id="l-email" type="email" autocomplete="username" required>
-      <label for="l-pass">Mot de passe</label>
-      <input id="l-pass" type="password" autocomplete="current-password" required>
-      <p id="login-msg" class="hint"></p>
-      <button type="submit" class="primary">Se connecter</button>
-    </form>
-    <h3>Sauvegarde</h3>
-    <div class="row wrap">
-      <button type="button" id="btn-export" class="secondary">Copier toutes les adresses (JSON)</button>
-      <button type="button" id="btn-import-toggle" class="secondary">Importer</button>
+    <div class="group">
+      <span class="group-label">Ajouter depuis Instagram</span>
+      <ol class="howto">
+        <li>Sous le post, touchez l'avion en papier, puis « Copier le lien ».</li>
+        <li>Ici, touchez le bouton +, puis « Coller ».</li>
+        <li>Cherchez le lieu par son nom : l'adresse se remplit toute seule.</li>
+      </ol>
     </div>
-    <div id="import-box" hidden>
-      <label for="import-text">Collez un export JSON</label>
-      <textarea id="import-text" rows="4"></textarea>
-      <button type="button" id="btn-import" class="primary">Importer ces adresses</button>
+    <div class="group">
+      <span class="group-label">Sauvegarde</span>
+      <div class="field-row wrap">
+        <button type="button" id="btn-export" class="mini">Copier toutes les adresses</button>
+        <button type="button" id="btn-import-toggle" class="mini">Importer</button>
+      </div>
+      <div id="import-box" hidden>
+        <textarea id="import-text" rows="4" placeholder="Collez un export"></textarea>
+        <button type="button" id="btn-import" class="big">Importer ces adresses</button>
+      </div>
+      <p id="backup-msg" class="hint"></p>
     </div>
-    <p id="backup-msg" class="hint"></p>
-    <h3>Ajouter depuis Instagram sur iPhone</h3>
-    <ol class="howto">
-      <li>Dans Instagram, touchez l'avion en papier sous le post, puis « Copier le lien ».</li>
-      <li>Ouvrez Nos adresses, touchez « + Ajouter un post », puis « Coller ».</li>
-    </ol>
-    <p class="hint">Carte © contributeurs OpenStreetMap. Recherche d'adresse : Nominatim.</p>
   </div>
 </div>
 
 <div id="toast" class="toast" role="status" hidden></div>
 
-<script src="vendor/leaflet.js"></script>
 <script src="config.js"></script>
 <script src="vendor/supabase.js"></script>
 <script src="app.js"></script>

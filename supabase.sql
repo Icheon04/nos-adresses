@@ -7,6 +7,7 @@ create table if not exists public.places (
   collection text,
   note text,
   visited boolean not null default false,
+  place_id text,
   lat double precision,
   lng double precision,
   added_by text,
@@ -22,3 +23,6 @@ create policy "connectés : suppression" on public.places for delete to authenti
 
 -- Mise à jour en direct quand l'autre ajoute un lieu.
 alter publication supabase_realtime add table public.places;
+
+-- Si la table existait déjà (version 1) :
+alter table public.places add column if not exists place_id text;

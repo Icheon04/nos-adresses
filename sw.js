@@ -1,7 +1,7 @@
 // Garde l'application disponible hors ligne (la carte et la recherche d'adresse restent en ligne).
-const CACHE = 'nos-adresses-v1';
+const CACHE = 'nos-adresses-v2';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'config.js', 'manifest.webmanifest',
-  'vendor/leaflet.js', 'vendor/leaflet.css', 'vendor/supabase.js', 'icons/icon-180.png', 'icons/icon-192.png'];
+  'vendor/supabase.js', 'icons/icon-180.png', 'icons/icon-192.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))));

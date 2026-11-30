@@ -1,9 +1,11 @@
 // Réglages de l'application.
-// Laisser supabaseUrl et supabaseAnonKey vides = mode test (données sur le téléphone uniquement).
-// Les remplir (projet Supabase, voir supabase.sql) = carte partagée entre vos deux téléphones.
 window.APP_CONFIG = {
+  // Google Maps Platform : clé restreinte à https://icheon04.github.io/* (Maps JavaScript API + Places API (New)).
+  googleMapsApiKey: '',
+  googleMapId: '',
+  // Supabase : laisser vide = mode test (données sur le téléphone uniquement).
   supabaseUrl: '',
   supabaseAnonKey: '',
-  defaultCenter: [48.8566, 2.3522], // Paris, à changer pour votre ville
+  defaultCenter: [48.8566, 2.3522], // Paris
   defaultZoom: 12,
 };

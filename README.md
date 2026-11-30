@@ -1,14 +1,21 @@
-# Nos adresses (prototype)
+# Nos adresses
 
 Carte partagée des lieux repérés sur Instagram, pour deux iPhone. Application web installable (PWA) : pas d'App Store.
 
 ## Ce que fait la v1
 - Ajouter un lieu à partir du lien d'un post ou d'un réel Instagram (bouton « Coller »).
 - Coller la légende du post : l'app y repère une adresse (ligne avec 📍, « 12 rue … », code postal + ville).
-- Chercher l'adresse (OpenStreetMap / Nominatim) et choisir le bon résultat, ou placer le repère à la main sur la carte. Le repère se déplace au doigt.
+- Chercher le lieu par son nom (Google Places) : adresse, note, photo et horaires se remplissent seuls. Ou placer le repère à la main sur la carte.
 - Ranger par collection (Restaurants, Bars…), filtrer, cocher « Déjà testé », ajouter une note.
 - Fiche du lieu : post Instagram intégré, bouton Itinéraire (Plans d'Apple), modification, suppression.
 - Vue liste, sauvegarde/import JSON.
+
+## Clé Google Maps (obligatoire)
+1. console.cloud.google.com : créer un projet, lui associer un compte de facturation, créer un budget avec alerte.
+2. Bibliothèque : activer « Maps JavaScript API » et « Places API (New) ».
+3. Identifiants : créer une clé API, la restreindre aux sites `https://icheon04.github.io/*` et à ces deux API.
+4. Gestion des cartes : créer un ID de carte (JavaScript, vectoriel).
+5. Mettre la clé et l'ID de carte dans `config.js` (`googleMapsApiKey`, `googleMapId`).
 
 ## Deux modes
 - **Mode test** (par défaut, `config.js` vide) : les données restent sur le téléphone.
@@ -34,5 +41,5 @@ Optionnel, Raccourci iOS dans la feuille de partage : action « Ouvrir les URL �
 
 ## Limites connues
 - Instagram ne fournit ni les collections enregistrées ni, de façon fiable, le lieu tagué : l'adresse est confirmée à la main.
-- Nominatim : usage personnel modéré, une recherche par clic.
+- Les infos Google (photo, note, horaires) sont rechargées à l'ouverture de chaque fiche : seuls l'identifiant Google du lieu, le nom, l'adresse et la position sont enregistrés.
 - Si Instagram bloque l'intégration du post, le lien « Ouvrir sur Instagram » reste disponible.

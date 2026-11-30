@@ -1,16 +1,20 @@
-/* Nos adresses : carte partagée des lieux repérés sur Instagram. */
+/* Nos adresses : carte partagée des lieux repérés sur Instagram (Google Maps + Places). */
 (function () {
   'use strict';
 
   const CFG = window.APP_CONFIG || {};
   const $ = (id) => document.getElementById(id);
-  const PALETTE = ['#0f766e', '#c2410c', '#7c3aed', '#be123c', '#1d4ed8', '#a16207', '#15803d', '#db2777', '#0e7490', '#4d7c0f'];
+  const PALETTE = ['#e8590c', '#7048e8', '#d6336c', '#1c7ed6', '#0ca678', '#f59f00', '#c2255c', '#1098ad', '#5c940d', '#ae3ec9'];
+  const svgCheck = '<svg viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg>';
+  const svgPin = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>';
+  const svgChev = '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
 
-  // ---------- Stockage ----------
-  // Deux modes : "local" (cet appareil uniquement) et "partagé" (Supabase, si config.js est rempli).
+  // ---------- Stockage : local (ce téléphone) ou partagé (Supabase) ----------
   const LOCAL_KEY = 'nos-adresses.places.v1';
   const sb = (CFG.supabaseUrl && CFG.supabaseAnonKey && window.supabase)
     ? window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey) : null;
+  const readLocal = () => { try { return JSON.parse(localStorage.getItem(LOCAL_KEY) || '[]'); } catch (e) { return []; } };
+  const writeLocal = (a) => { try { localStorage.setItem(LOCAL_KEY, JSON.stringify(a)); } catch (e) { throw new Error('stockage du téléphone indisponible'); } };
 
   const store = {
     mode: sb ? 'shared' : 'local',
@@ -19,13 +23,12 @@
       if (!sb) return;
       const { data } = await sb.auth.getSession();
       this.session = data.session;
-      sb.auth.onAuthStateChange((_e, s) => { this.session = s; refresh(); renderAccount(); });
+      sb.auth.onAuthStateChange((_e, s) => { this.session = s; refresh(true); renderAccount(); });
     },
     get ready() { return this.mode === 'local' || !!this.session; },
+    get who() { return this.session ? this.session.user.email : ''; },
     async list() {
-      if (this.mode === 'local') {
-        try { return JSON.parse(localStorage.getItem(LOCAL_KEY) || '[]'); } catch (e) { return []; }
-      }
+      if (this.mode === 'local') return readLocal();
       if (!this.session) return [];
       const { data, error } = await sb.from('places').select('*').order('created_at', { ascending: false });
       if (error) throw error;
@@ -33,162 +36,194 @@
     },
     async save(p) {
       if (this.mode === 'local') {
-        const all = await this.list();
-        const i = all.findIndex((x) => x.id === p.id);
+        const all = readLocal(); const i = all.findIndex((x) => x.id === p.id);
         if (i >= 0) all[i] = p; else all.unshift(p);
-        localStorage.setItem(LOCAL_KEY, JSON.stringify(all));
-        return p;
+        writeLocal(all); return p;
       }
-      const row = { ...p, added_by: p.added_by || (this.session && this.session.user.email) };
+      const row = { ...p, added_by: p.added_by || this.who };
       const { data, error } = await sb.from('places').upsert(row).select().single();
       if (error) throw error;
       return data;
     },
     async remove(id) {
-      if (this.mode === 'local') {
-        const all = (await this.list()).filter((x) => x.id !== id);
-        localStorage.setItem(LOCAL_KEY, JSON.stringify(all));
-        return;
-      }
+      if (this.mode === 'local') { writeLocal(readLocal().filter((x) => x.id !== id)); return; }
       const { error } = await sb.from('places').delete().eq('id', id);
       if (error) throw error;
     },
     subscribe(cb) {
       if (!sb) return;
-      sb.channel('places-live')
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'places' }, cb)
-        .subscribe();
+      sb.channel('places-live').on('postgres_changes', { event: '*', schema: 'public', table: 'places' }, cb).subscribe();
     },
   };
 
   // ---------- État ----------
   let places = [];
-  let filter = null; // nom de collection ou null
-  let view = 'map';
-  let draft = null;  // {lat, lng} du lieu en cours d'ajout
+  let filter = null;
+  let query = '';
   let picking = false;
-  let current = null; // lieu affiché en détail
-
-  // ---------- Carte ----------
-  const map = L.map('map', { zoomControl: false, attributionControl: true }).setView(CFG.defaultCenter || [48.8566, 2.3522], CFG.defaultZoom || 12);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19, attribution: '© OpenStreetMap',
-  }).addTo(map);
-  const layer = L.layerGroup().addTo(map);
+  let current = null;
+  let G = null;             // bibliothèques Google chargées
+  let map = null;
+  let markers = new Map();  // id -> marker
   let draftMarker = null;
+  let draft = null;         // {lat, lng, place_id?, name?, address?, photo?, rating?, ratingCount?}
+  let selectedColl = null;
+  let sessionToken = null;
 
+  const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(16) + Math.random().toString(16).slice(2));
+  const hasPos = (p) => typeof p.lat === 'number' && typeof p.lng === 'number';
+  const collName = (p) => p.collection || 'Sans collection';
   function colorFor(name) {
-    if (!name) return '#64748b';
-    let h = 0;
-    for (const c of name.toLowerCase()) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+    if (!name || name === 'Sans collection') return '#8e8e93';
+    let h = 0; for (const c of name.toLowerCase()) h = (h * 31 + c.charCodeAt(0)) >>> 0;
     return PALETTE[h % PALETTE.length];
   }
-  function pinIcon(color, extra) {
-    return L.divIcon({
-      className: '', iconSize: [26, 26], iconAnchor: [13, 30],
-      html: `<div class="pin ${extra || ''}" style="background:${color};position:relative"></div>`,
+  const initial = (s) => (s || '?').trim().charAt(0).toUpperCase() || '?';
+  function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function toast(msg) { const t = $('toast'); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, 3000); }
+
+  // ---------- Google Maps ----------
+  function loadGoogle() {
+    return new Promise((resolve, reject) => {
+      if (!CFG.googleMapsApiKey) { reject(new Error('nokey')); return; }
+      window.__gmInit = resolve;
+      window.gm_authFailure = () => showMapError('La clé Google est refusée', 'Vérifiez que la clé autorise cette adresse et que les API Maps JavaScript et Places (New) sont activées.');
+      const s = document.createElement('script');
+      const p = new URLSearchParams({ key: CFG.googleMapsApiKey, v: 'weekly', loading: 'async', callback: '__gmInit', language: 'fr', region: 'FR' });
+      s.src = 'https://maps.googleapis.com/maps/api/js?' + p; s.async = true;
+      s.onerror = () => reject(new Error('load'));
+      document.head.append(s);
+    });
+  }
+  function showMapError(title, text) {
+    const box = $('map-error'); box.textContent = '';
+    const d = el('div'); d.append(el('strong', '', title), el('span', '', text)); box.append(d); box.hidden = false;
+  }
+
+  async function initMap() {
+    await loadGoogle();
+    const [maps, marker, places_, core] = await Promise.all(['maps', 'marker', 'places', 'core'].map((l) => google.maps.importLibrary(l)));
+    G = { ...maps, ...marker, ...places_, ...core };
+    const opts = {
+      center: { lat: (CFG.defaultCenter || [48.8566, 2.3522])[0], lng: (CFG.defaultCenter || [48.8566, 2.3522])[1] },
+      zoom: CFG.defaultZoom || 12,
+      mapId: CFG.googleMapId || 'DEMO_MAP_ID',
+      disableDefaultUI: true, gestureHandling: 'greedy', clickableIcons: false,
+    };
+    if (G.ColorScheme) opts.colorScheme = G.ColorScheme.FOLLOW_SYSTEM;
+    map = new G.Map($('map'), opts);
+    map.addListener('click', (e) => {
+      if (!picking || !e.latLng) return;
+      setDraft({ lat: e.latLng.lat(), lng: e.latLng.lng() });
+      endPick(true);
     });
   }
 
-  function visible() { return places.filter((p) => !filter || (p.collection || 'Sans collection') === filter); }
-
-  function renderMap(fit) {
-    layer.clearLayers();
-    const pts = [];
-    for (const p of visible()) {
-      if (typeof p.lat !== 'number' || typeof p.lng !== 'number') continue;
-      const m = L.marker([p.lat, p.lng], { icon: pinIcon(colorFor(p.collection), p.visited ? 'visited' : ''), title: p.name });
-      m.on('click', () => openDetail(p));
-      m.addTo(layer);
-      pts.push([p.lat, p.lng]);
-    }
-    if (fit && pts.length) map.fitBounds(pts, { padding: [50, 50], maxZoom: 15 });
+  function pinEl(color, letter, visited, extra) {
+    const d = el('div', 'pin' + (extra ? ' ' + extra : ''));
+    d.style.background = color; d.textContent = letter;
+    if (visited) { const o = el('span', 'ok'); o.innerHTML = svgCheck; d.append(o); }
+    return d;
   }
 
+  // ---------- Rendu ----------
+  function visible() {
+    const q = query.trim().toLowerCase();
+    return places.filter((p) => (!filter || collName(p) === filter)
+      && (!q || [p.name, p.address, p.collection, p.note].some((v) => v && v.toLowerCase().includes(q))));
+  }
+
+  function renderMarkers(fit) {
+    if (!map) return;
+    const shown = new Set();
+    const bounds = new G.LatLngBounds(); let n = 0;
+    for (const p of visible()) {
+      if (!hasPos(p)) continue;
+      shown.add(p.id);
+      let m = markers.get(p.id);
+      if (m) m.map = null;
+      m = new G.AdvancedMarkerElement({ map, position: { lat: p.lat, lng: p.lng }, title: p.name, content: pinEl(colorFor(p.collection), initial(p.collection || p.name), p.visited) });
+      m.addListener('click', () => openDetail(p));
+      markers.set(p.id, m);
+      bounds.extend({ lat: p.lat, lng: p.lng }); n++;
+    }
+    for (const [id, m] of markers) if (!shown.has(id)) { m.map = null; markers.delete(id); }
+    if (fit && n) {
+      if (n === 1) { map.setCenter(bounds.getCenter()); map.setZoom(15); }
+      else map.fitBounds(bounds, { top: 140, bottom: 110, left: 40, right: 40 });
+    }
+  }
+
+  function collections() { return [...new Set(places.map(collName))].sort((a, b) => a.localeCompare(b, 'fr')); }
+
   function renderFilters() {
-    const nav = $('filters');
-    const names = [...new Set(places.map((p) => p.collection || 'Sans collection'))].sort((a, b) => a.localeCompare(b, 'fr'));
-    nav.textContent = '';
-    if (names.length < 2) { filter = null; return; }
-    const mk = (label, value, color) => {
-      const b = document.createElement('button');
-      b.type = 'button'; b.className = 'chip';
+    const nav = $('filters'); nav.textContent = '';
+    const names = collections();
+    if (filter && !names.includes(filter)) filter = null;
+    if (names.length < 2) return;
+    const mk = (label, value) => {
+      const b = el('button', 'chip'); b.type = 'button';
       b.setAttribute('aria-pressed', String(filter === value));
-      if (color) { const s = document.createElement('span'); s.className = 'sw'; s.style.background = color; b.append(s); }
+      if (value) { const d = el('span', 'dot'); d.style.background = colorFor(value); b.append(d); }
       b.append(label);
       b.onclick = () => { filter = filter === value ? null : value; renderAll(true); };
       nav.append(b);
     };
     mk('Tout', null);
-    names.forEach((n) => mk(n, n, colorFor(n === 'Sans collection' ? '' : n)));
-    // datalist
-    const dl = $('collections-list'); dl.textContent = '';
-    names.filter((n) => n !== 'Sans collection').forEach((n) => { const o = document.createElement('option'); o.value = n; dl.append(o); });
+    names.forEach((n) => mk(n, n));
   }
 
   function renderList() {
-    const el = $('list'); el.textContent = '';
+    const box = $('list'); box.textContent = '';
     const items = visible();
     if (!items.length) {
-      const d = document.createElement('p'); d.className = 'empty';
-      d.textContent = places.length ? 'Aucun lieu dans cette collection.' : 'Aucun lieu pour l\'instant. Touchez « + Ajouter un post » pour enregistrer le premier.';
-      el.append(d); return;
+      box.append(el('p', 'empty', places.length ? 'Aucun lieu ne correspond.' : 'Aucun lieu pour l\'instant. Touchez + pour ajouter le premier.'));
+      return;
     }
     for (const p of items) {
-      const b = document.createElement('button'); b.type = 'button'; b.className = 'list-item';
-      const sw = document.createElement('span'); sw.className = 'sw'; sw.style.background = colorFor(p.collection);
-      const txt = document.createElement('span');
-      const t = document.createElement('div'); t.className = 't'; t.textContent = p.name + (p.visited ? '  ✓' : '');
-      const s = document.createElement('div'); s.className = 's'; s.textContent = [p.collection, p.address].filter(Boolean).join(' · ');
-      txt.append(t, s);
-      if (typeof p.lat !== 'number') { const n = document.createElement('div'); n.className = 'nopin'; n.textContent = 'Pas encore placé sur la carte'; txt.append(n); }
-      b.append(sw, txt);
-      b.onclick = () => openDetail(p);
-      el.append(b);
+      const b = el('button', 'row'); b.type = 'button';
+      const dot = el('span', 'dot', initial(p.collection || p.name)); dot.style.background = colorFor(p.collection);
+      const body = el('span', 'body');
+      body.append(el('div', 't', p.name + (p.visited ? ' ✓' : '')), el('div', 's', [p.collection, p.address].filter(Boolean).join(' · ') || ' '));
+      if (!hasPos(p)) body.append(el('div', 'warn', 'Pas encore sur la carte'));
+      b.append(dot, body); b.insertAdjacentHTML('beforeend', svgChev);
+      b.onclick = () => { closeSheet('sheet-list'); openDetail(p); };
+      box.append(b);
     }
   }
 
   function renderAll(fit) {
-    $('count').textContent = places.length ? `${places.length} lieu${places.length > 1 ? 'x' : ''}` : '';
-    renderFilters(); renderMap(fit); renderList();
+    const n = visible().length;
+    $('count').textContent = `${n} lieu${n > 1 ? 'x' : ''}`;
+    renderFilters(); renderMarkers(fit); renderList();
   }
 
   async function refresh(fit) {
-    try {
-      places = await store.list();
-      renderAll(fit);
-    } catch (e) { toast('Impossible de charger les adresses : ' + (e.message || e)); }
+    try { places = await store.list(); renderAll(fit); }
+    catch (e) { toast('Chargement impossible : ' + (e.message || e)); }
     renderBanner();
   }
 
   function renderBanner() {
-    const b = $('mode-banner');
-    b.textContent = '';
-    if (store.mode === 'local') {
-      b.append('Mode test : les adresses restent sur ce téléphone uniquement. ');
-      b.hidden = false;
-    } else if (!store.session) {
-      b.append('Connectez-vous pour voir la carte partagée. ');
-      const btn = document.createElement('button'); btn.type = 'button'; btn.textContent = 'Se connecter';
-      btn.onclick = () => openSheet('sheet-settings');
+    const b = $('mode-banner'); b.textContent = '';
+    if (store.mode === 'local') { b.append('Mode test : les adresses restent sur ce téléphone.'); b.hidden = false; }
+    else if (!store.session) {
+      b.append('Connectez-vous pour voir votre carte. ');
+      const btn = el('button', '', 'Se connecter'); btn.type = 'button'; btn.onclick = () => openSheet('sheet-settings');
       b.append(btn); b.hidden = false;
     } else b.hidden = true;
+    $('btn-settings').textContent = store.who ? initial(store.who) : '';
+    if (!store.who) $('btn-settings').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>';
   }
 
   // ---------- Feuilles ----------
   function openSheet(id) { $(id).hidden = false; if (id === 'sheet-settings') renderAccount(); }
   function closeSheet(id) { $(id).hidden = true; if (id === 'sheet-add') clearDraft(); }
   document.querySelectorAll('.sheet').forEach((s) => {
-    s.addEventListener('click', (e) => { if (e.target === s || e.target.hasAttribute('data-close')) closeSheet(s.id); });
+    s.addEventListener('click', (e) => { if (e.target === s || e.target.closest('[data-close]')) closeSheet(s.id); });
   });
 
-  function toast(msg) {
-    const t = $('toast'); t.textContent = msg; t.hidden = false;
-    clearTimeout(toast._t); toast._t = setTimeout(() => { t.hidden = true; }, 3200);
-  }
-
   // ---------- Instagram ----------
-  // Accepte les liens /p/, /reel/, /reels/, /tv/ (avec ou sans paramètres de partage).
   function parseInstagram(text) {
     if (!text) return null;
     const m = String(text).match(/https?:\/\/(?:www\.)?instagram\.com\/(?:[A-Za-z0-9_.]+\/)?(p|reel|reels|tv)\/([A-Za-z0-9_-]+)/);
@@ -196,161 +231,213 @@
     const kind = m[1] === 'reels' ? 'reel' : m[1];
     return { kind, code: m[2], url: `https://www.instagram.com/${kind}/${m[2]}/` };
   }
-
-  // Cherche une adresse plausible dans une légende collée.
   function guessAddress(caption) {
     if (!caption) return null;
     const lines = caption.split(/\n|•|\|/).map((l) => l.trim()).filter(Boolean);
     const pinLine = lines.find((l) => /📍|📌|adresse\s*:|address\s*:/i.test(l));
     if (pinLine) return pinLine.replace(/.*?(📍|📌|adresse\s*:|address\s*:)\s*/i, '').replace(/[#@]\S+/g, '').trim() || null;
-    const street = /\b\d{1,4}\s?(bis|ter)?,?\s+(rue|avenue|av\.|boulevard|bd|place|quai|allée|impasse|chemin|cours|passage|route|square)\b[^\n]*/i;
-    const s = caption.match(street);
+    const s = caption.match(/\b\d{1,4}\s?(bis|ter)?,?\s+(rue|avenue|av\.|boulevard|bd|place|quai|allée|impasse|chemin|cours|passage|route|square)\b[^\n]*/i);
     if (s) return s[0].replace(/[#@]\S+/g, '').trim();
     const cp = caption.match(/[^\n,]*\b\d{5}\s+[A-ZÀ-Ü][\wÀ-ÿ' -]+/);
     return cp ? cp[0].trim() : null;
   }
-
   let embedLoading = null;
-  function loadEmbedScript() {
+  function loadEmbed() {
     if (window.instgrm) return Promise.resolve();
-    if (!embedLoading) {
-      embedLoading = new Promise((res, rej) => {
-        const s = document.createElement('script');
-        s.async = true; s.src = 'https://www.instagram.com/embed.js';
-        s.onload = res; s.onerror = rej; document.body.append(s);
-      });
+    return embedLoading || (embedLoading = new Promise((res, rej) => {
+      const s = document.createElement('script'); s.async = true; s.src = 'https://www.instagram.com/embed.js';
+      s.onload = res; s.onerror = rej; document.body.append(s);
+    }));
+  }
+
+  // ---------- Ajout : recherche de lieu (Places) ----------
+  function setDraft(d) {
+    draft = { ...(draft || {}), ...d };
+    if (!map) return;
+    const pos = { lat: draft.lat, lng: draft.lng };
+    if (draftMarker) draftMarker.position = pos;
+    else {
+      draftMarker = new G.AdvancedMarkerElement({ map, position: pos, content: pinEl('#111', '+', false, 'draft'), gmpDraggable: true, zIndex: 999 });
+      draftMarker.addListener('dragend', () => { const p = draftMarker.position; draft.lat = typeof p.lat === 'function' ? p.lat() : p.lat; draft.lng = typeof p.lng === 'function' ? p.lng() : p.lng; });
     }
-    return embedLoading;
+  }
+  function clearDraft() { draft = null; if (draftMarker) { draftMarker.map = null; draftMarker = null; } }
+
+  function showPicked() {
+    const box = $('place-picked'); box.textContent = '';
+    if (!draft) { box.hidden = true; $('place-search').hidden = false; $('name-wrap').hidden = true; return; }
+    const ph = el('div', 'ph'); if (draft.photo) ph.style.backgroundImage = `url("${draft.photo.replace(/"/g, '')}")`;
+    else ph.innerHTML = svgPin, ph.style.display = 'grid', ph.style.placeItems = 'center';
+    const body = el('div', 'body');
+    body.append(el('div', 't', $('f-name').value || draft.name || 'Repère placé à la main'));
+    body.append(el('div', 's', $('f-address').value || draft.address || `${draft.lat.toFixed(5)}, ${draft.lng.toFixed(5)}`));
+    if (draft.rating) { const st = el('div', 'stars', `★ ${draft.rating.toFixed(1)} `); st.append(el('span', '', `(${draft.ratingCount || 0} avis)`)); body.append(st); }
+    const change = el('button', 'mini', 'Changer'); change.type = 'button';
+    change.onclick = () => { clearDraft(); showPicked(); $('f-search').focus(); };
+    box.append(ph, body, change);
+    box.hidden = false; $('place-search').hidden = true; $('name-wrap').hidden = false;
   }
 
-  // ---------- Ajout / modification ----------
-  function setDraft(lat, lng) {
-    draft = { lat, lng };
-    if (draftMarker) draftMarker.setLatLng([lat, lng]);
-    else draftMarker = L.marker([lat, lng], { icon: pinIcon('#111', 'draft'), draggable: true }).addTo(map)
-      .on('dragend', (e) => { const ll = e.target.getLatLng(); draft = { lat: ll.lat, lng: ll.lng }; showCoords(); });
-    showCoords();
+  async function searchPlaces() {
+    const q = $('f-search').value.trim(); const box = $('suggestions'); const msg = $('search-msg');
+    msg.textContent = ''; msg.classList.remove('err');
+    if (q.length < 3) { box.textContent = ''; return; }
+    if (!G) { msg.textContent = 'La carte n\'est pas chargée : placez le repère à la main.'; return; }
+    try {
+      sessionToken = sessionToken || new G.AutocompleteSessionToken();
+      const req = { input: q, sessionToken, language: 'fr', region: 'fr' };
+      if (map) req.locationBias = map.getCenter();
+      const { suggestions } = await G.AutocompleteSuggestion.fetchAutocompleteSuggestions(req);
+      if ($('f-search').value.trim() !== q) return; // réponse périmée
+      box.textContent = '';
+      const preds = (suggestions || []).map((s) => s.placePrediction).filter(Boolean);
+      if (!preds.length) { msg.textContent = 'Aucun lieu trouvé. Essayez avec la ville, ou placez le repère à la main.'; return; }
+      for (const pr of preds.slice(0, 5)) {
+        const b = el('button', 'sugg'); b.type = 'button'; b.setAttribute('role', 'option');
+        b.insertAdjacentHTML('afterbegin', svgPin);
+        const t = el('span');
+        t.append(el('span', 'm', pr.mainText ? pr.mainText.text : pr.text.text), el('span', 's', pr.secondaryText ? pr.secondaryText.text : ''));
+        b.append(t);
+        b.onclick = () => pickPrediction(pr);
+        box.append(b);
+      }
+      box.append(el('div', 'powered', 'Résultats Google'));
+    } catch (e) {
+      msg.textContent = 'La recherche Google ne répond pas. Réessayez ou placez le repère à la main.'; msg.classList.add('err');
+    }
   }
-  function clearDraft() { draft = null; if (draftMarker) { map.removeLayer(draftMarker); draftMarker = null; } }
-  function showCoords() { $('coords').textContent = draft ? `Repère : ${draft.lat.toFixed(5)}, ${draft.lng.toFixed(5)}` : 'Pas encore de repère'; }
+  const searchDebounced = (() => { let t; return () => { clearTimeout(t); t = setTimeout(searchPlaces, 280); }; })();
+  $('f-search').addEventListener('input', searchDebounced);
+  $('f-search').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); searchPlaces(); } });
 
-  function openAdd(prefill) {
-    const f = prefill || {};
-    $('add-title').textContent = f.id ? 'Modifier le lieu' : 'Ajouter un post';
+  const PLACE_FIELDS = ['id', 'displayName', 'formattedAddress', 'location', 'rating', 'userRatingCount', 'photos'];
+  async function pickPrediction(pr) {
+    try {
+      const place = pr.toPlace();
+      await place.fetchFields({ fields: PLACE_FIELDS });
+      sessionToken = null;
+      const loc = place.location;
+      $('f-name').value = place.displayName || '';
+      $('f-address').value = place.formattedAddress || '';
+      setDraft({
+        lat: loc.lat(), lng: loc.lng(), place_id: place.id, name: place.displayName, address: place.formattedAddress,
+        rating: place.rating || null, ratingCount: place.userRatingCount || null,
+        photo: place.photos && place.photos[0] ? place.photos[0].getURI({ maxWidth: 300, maxHeight: 300 }) : null,
+      });
+      $('suggestions').textContent = '';
+      showPicked();
+      map.panTo({ lat: draft.lat, lng: draft.lng });
+    } catch (e) { toast('Impossible de récupérer ce lieu'); }
+  }
+
+  // Légende → adresse
+  function onCaption() {
+    const g = guessAddress($('f-caption').value); const msg = $('caption-msg'); msg.textContent = '';
+    if (!g) return;
+    msg.append(`Adresse repérée : « ${g} ». `);
+    const b = el('button', '', 'Chercher'); b.type = 'button';
+    b.onclick = () => { $('f-search').value = g; searchPlaces(); };
+    msg.append(b);
+  }
+  $('f-caption').addEventListener('input', () => { clearTimeout(onCaption.t); onCaption.t = setTimeout(onCaption, 300); });
+
+  // Placement manuel
+  function startPick() {
+    picking = true; $('sheet-add').hidden = true; $('pick-hint').hidden = false;
+    if (draftMarker) draftMarker.map = map;
+  }
+  function endPick(placed) {
+    picking = false; $('pick-hint').hidden = true; $('sheet-add').hidden = false;
+    if (placed) {
+      if (!$('f-name').value) $('f-name').value = $('f-search').value.trim();
+      showPicked();
+    }
+  }
+  $('btn-pick').onclick = startPick;
+  $('btn-cancel-pick').onclick = () => endPick(false);
+
+  // Lien Instagram
+  function checkUrl() {
+    const v = $('f-url').value.trim(); const msg = $('url-msg'); msg.classList.remove('err');
+    if (!v) { msg.textContent = ''; return; }
+    const ig = parseInstagram(v);
+    if (ig) { $('f-url').value = ig.url; msg.textContent = ig.kind === 'reel' ? 'Réel reconnu ✓' : 'Post reconnu ✓'; }
+    else { msg.textContent = 'Ce lien ne ressemble pas à un post Instagram, il sera gardé tel quel.'; msg.classList.add('err'); }
+  }
+  $('f-url').addEventListener('change', checkUrl);
+  $('f-url').addEventListener('paste', () => setTimeout(checkUrl, 0));
+  $('btn-paste').onclick = async () => {
+    try {
+      const t = (await navigator.clipboard.readText() || '').trim();
+      if (!t) { toast('Le presse-papiers est vide'); return; }
+      const ig = parseInstagram(t);
+      if (ig || t.length < 60) { $('f-url').value = ig ? ig.url : t; checkUrl(); }
+      else { const d = document.querySelector('.caption-box'); d.open = true; $('f-caption').value = t; onCaption(); toast('Texte collé dans la légende'); }
+    } catch (e) { $('f-url').focus(); toast('Touchez le champ, puis « Coller »'); }
+  };
+
+  // Collections
+  function renderCollPicker() {
+    const box = $('coll-picker'); box.textContent = '';
+    const names = collections().filter((n) => n !== 'Sans collection');
+    const defaults = ['Restaurants', 'Bars', 'Cafés', 'À visiter'];
+    const all = [...new Set([...names, ...(names.length ? [] : defaults)])];
+    if (selectedColl && !all.includes(selectedColl)) all.push(selectedColl);
+    for (const n of all) {
+      const b = el('button', 'chip'); b.type = 'button';
+      const d = el('span', 'dot'); d.style.background = colorFor(n); b.append(d, n);
+      b.setAttribute('aria-pressed', String(selectedColl === n));
+      b.onclick = () => { selectedColl = selectedColl === n ? null : n; $('f-collection').hidden = true; renderCollPicker(); };
+      box.append(b);
+    }
+    const add = el('button', 'chip', '+ Nouvelle'); add.type = 'button';
+    add.onclick = () => { $('f-collection').hidden = false; $('f-collection').value = ''; $('f-collection').focus(); };
+    box.append(add);
+  }
+  function applyNewColl() {
+    const v = $('f-collection').value.trim(); if (!v) return;
+    selectedColl = v; $('f-collection').hidden = true; renderCollPicker();
+  }
+  $('f-collection').addEventListener('change', applyNewColl);
+  $('f-collection').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyNewColl(); } });
+
+  function openAdd(p) {
+    const f = p || {};
+    $('add-title').textContent = f.id ? 'Modifier' : 'Nouveau lieu';
     $('f-id').value = f.id || '';
     $('f-url').value = f.url || '';
     $('f-name').value = f.name || '';
-    $('f-caption').value = f.caption || '';
     $('f-address').value = f.address || '';
-    $('f-collection').value = f.collection || (filter && filter !== 'Sans collection' ? filter : '');
+    $('f-search').value = ''; $('suggestions').textContent = '';
+    $('f-caption').value = f.caption || ''; document.querySelector('.caption-box').open = !!f.caption;
     $('f-note').value = f.note || '';
     $('f-visited').checked = !!f.visited;
-    ['url-msg', 'caption-msg', 'geo-msg'].forEach((id) => { $(id).textContent = ''; $(id).classList.remove('err'); });
-    $('geo-results').textContent = '';
-    clearDraft();
-    if (typeof f.lat === 'number') setDraft(f.lat, f.lng); else showCoords();
-    checkUrl();
+    ['url-msg', 'search-msg', 'caption-msg', 'save-msg'].forEach((id) => { $(id).textContent = ''; $(id).classList.remove('err'); });
+    selectedColl = f.collection || (filter && filter !== 'Sans collection' ? filter : null);
+    $('f-collection').hidden = true;
+    clearDraft(); sessionToken = null;
+    if (hasPos(f)) setDraft({ lat: f.lat, lng: f.lng, place_id: f.place_id || null, name: f.name, address: f.address });
+    showPicked(); renderCollPicker(); checkUrl();
     if (f.caption) onCaption();
     openSheet('sheet-add');
   }
 
-  function checkUrl() {
-    const v = $('f-url').value.trim(); const msg = $('url-msg');
-    msg.classList.remove('err');
-    if (!v) { msg.textContent = ''; return; }
-    const ig = parseInstagram(v);
-    if (ig) { $('f-url').value = ig.url; msg.textContent = ig.kind === 'reel' ? 'Réel Instagram reconnu.' : 'Post Instagram reconnu.'; }
-    else { msg.textContent = 'Ce lien ne ressemble pas à un post Instagram. Il sera quand même gardé.'; msg.classList.add('err'); }
-  }
-  $('f-url').addEventListener('change', checkUrl);
-  $('f-url').addEventListener('paste', () => setTimeout(checkUrl, 0));
-
-  $('btn-paste').onclick = async () => {
-    try {
-      const t = await navigator.clipboard.readText();
-      const ig = parseInstagram(t);
-      if (ig) { $('f-url').value = ig.url; checkUrl(); }
-      else if (t) {
-        // Peut-être une légende copiée : on la met dans le champ légende.
-        if (t.length > 40) { $('f-caption').value = t; onCaption(); toast('Texte collé dans la légende'); }
-        else { $('f-url').value = t; checkUrl(); }
-      } else toast('Le presse-papiers est vide');
-    } catch (e) {
-      $('f-url').focus();
-      toast('Touchez le champ puis « Coller »');
-    }
-  };
-
-  function onCaption() {
-    const g = guessAddress($('f-caption').value); const msg = $('caption-msg');
-    msg.textContent = '';
-    if (g) {
-      msg.textContent = `Adresse trouvée dans la légende : « ${g} ». `;
-      const b = document.createElement('button'); b.type = 'button'; b.className = 'link-btn'; b.textContent = 'Utiliser';
-      b.onclick = () => { $('f-address').value = g; msg.textContent = ''; geocode(); };
-      msg.append(b);
-    }
-  }
-  $('f-caption').addEventListener('input', () => { clearTimeout(onCaption._t); onCaption._t = setTimeout(onCaption, 300); });
-
-  // Nominatim : une requête par clic (pas d'autocomplétion, conformément à leurs règles d'usage).
-  async function geocode() {
-    const q = $('f-address').value.trim() || $('f-name').value.trim();
-    const box = $('geo-results'); const msg = $('geo-msg');
-    box.textContent = ''; msg.classList.remove('err');
-    if (!q) { msg.textContent = 'Saisissez une adresse ou un nom de lieu.'; return; }
-    msg.textContent = 'Recherche…';
-    try {
-      const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&addressdetails=0&accept-language=fr&q=${encodeURIComponent(q)}`;
-      const res = await fetch(url, { headers: { Accept: 'application/json' } });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const data = await res.json();
-      if (!data.length) { msg.textContent = 'Aucun résultat. Essayez avec la ville, ou placez le repère à la main.'; return; }
-      msg.textContent = data.length > 1 ? 'Choisissez le bon résultat :' : '';
-      data.forEach((r, i) => {
-        const b = document.createElement('button'); b.type = 'button'; b.textContent = r.display_name;
-        b.onclick = () => {
-          box.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', 'false'));
-          b.setAttribute('aria-pressed', 'true');
-          setDraft(parseFloat(r.lat), parseFloat(r.lon));
-          if (!$('f-address').value.trim()) $('f-address').value = r.display_name;
-          map.setView([parseFloat(r.lat), parseFloat(r.lon)], 16);
-        };
-        box.append(b);
-        if (i === 0) b.click();
-      });
-    } catch (e) {
-      msg.textContent = 'La recherche d\'adresse ne répond pas. Réessayez ou placez le repère à la main.'; msg.classList.add('err');
-    }
-  }
-  $('btn-geocode').onclick = geocode;
-  $('f-address').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); geocode(); } });
-
-  $('btn-pick-map').onclick = () => {
-    picking = true; $('sheet-add').hidden = true; $('place-hint').hidden = false;
-    if (view !== 'map') toggleView();
-  };
-  $('btn-cancel-place').onclick = () => { picking = false; $('place-hint').hidden = true; $('sheet-add').hidden = false; };
-  map.on('click', (e) => {
-    if (!picking) return;
-    setDraft(e.latlng.lat, e.latlng.lng);
-    picking = false; $('place-hint').hidden = true; $('sheet-add').hidden = false;
-  });
-
   $('form-add').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const name = $('f-name').value.trim();
-    if (!name) { $('f-name').focus(); return; }
-    const id = $('f-id').value || (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
+    const msg = $('save-msg'); msg.classList.remove('err');
+    const name = ($('f-name').value || (draft && draft.name) || $('f-search').value).trim();
+    if (!name) { msg.textContent = 'Choisissez un lieu, ou placez le repère à la main.'; msg.classList.add('err'); $('f-search').focus(); return; }
+    const id = $('f-id').value || uid();
     const old = places.find((p) => p.id === id) || {};
     const p = {
       ...old, id, name,
       url: $('f-url').value.trim() || null,
-      address: $('f-address').value.trim() || null,
-      collection: $('f-collection').value.trim() || null,
+      address: $('f-address').value.trim() || (draft && draft.address) || null,
+      collection: selectedColl || null,
       note: $('f-note').value.trim() || null,
       visited: $('f-visited').checked,
       lat: draft ? draft.lat : null, lng: draft ? draft.lng : null,
+      place_id: draft ? (draft.place_id || null) : null,
       created_at: old.created_at || new Date().toISOString(),
     };
     const btn = $('btn-save'); btn.disabled = true;
@@ -358,41 +445,81 @@
       await store.save(p);
       closeSheet('sheet-add');
       await refresh();
-      if (typeof p.lat === 'number') map.setView([p.lat, p.lng], Math.max(map.getZoom(), 15));
-      toast(p.lat == null ? 'Enregistré, sans repère sur la carte' : 'Lieu ajouté à la carte');
-    } catch (err) { toast('Échec de l\'enregistrement : ' + (err.message || err)); }
+      if (hasPos(p) && map) { map.panTo({ lat: p.lat, lng: p.lng }); if (map.getZoom() < 14) map.setZoom(15); }
+      toast(hasPos(p) ? 'Ajouté à la carte' : 'Enregistré, sans repère');
+    } catch (err) { msg.textContent = 'Échec de l\'enregistrement : ' + (err.message || err); msg.classList.add('err'); }
     finally { btn.disabled = false; }
   });
 
-  // ---------- Détail ----------
-  function openDetail(p) {
+  // ---------- Fiche ----------
+  const WEEK = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+  async function openDetail(p) {
     current = p;
+    const hero = $('d-photo'); hero.style.backgroundImage = ''; hero.classList.add('none');
     $('d-name').textContent = p.name;
-    const chip = $('d-collection'); chip.textContent = p.collection || 'Sans collection';
-    chip.style.borderColor = colorFor(p.collection); chip.style.color = colorFor(p.collection);
-    $('d-address').textContent = p.address || (typeof p.lat === 'number' ? '' : 'Pas d\'adresse');
-    $('d-note').textContent = p.note || '';
-    const dir = $('d-directions');
-    if (typeof p.lat === 'number') {
-      dir.href = `https://maps.apple.com/?daddr=${p.lat},${p.lng}&q=${encodeURIComponent(p.name)}`; dir.hidden = false;
-    } else dir.hidden = true;
-    const ig = $('d-insta');
-    if (p.url && /^https:\/\//.test(p.url)) { ig.href = p.url; ig.hidden = false; } else ig.hidden = true;
+    const tag = $('d-collection'); tag.textContent = collName(p); tag.style.color = colorFor(p.collection);
+    $('d-visited').hidden = !p.visited;
+    $('d-sub').textContent = '';
+    $('d-address').textContent = p.address || (hasPos(p) ? `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}` : 'Pas d\'adresse');
+    $('d-note-row').hidden = !p.note; $('d-note').textContent = p.note || '';
+    $('d-by-row').hidden = !p.added_by; $('d-by').textContent = p.added_by || '';
+    $('d-hours-row').hidden = true; $('d-web-row').hidden = true;
+    const go = $('d-go');
+    go.hidden = !hasPos(p);
+    if (hasPos(p)) go.href = `https://maps.apple.com/?daddr=${p.lat},${p.lng}&q=${encodeURIComponent(p.name)}`;
+    const ig = $('d-insta'); ig.hidden = !(p.url && /^https:\/\//.test(p.url)); if (!ig.hidden) ig.href = p.url;
+    const gm = $('d-gmaps');
+    gm.hidden = !(p.place_id || hasPos(p));
+    gm.href = p.place_id
+      ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.name)}&query_place_id=${encodeURIComponent(p.place_id)}`
+      : (hasPos(p) ? `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}` : '#');
+    $('d-embed').textContent = '';
+    $('d-show-post').hidden = !parseInstagram(p.url);
     $('d-confirm').hidden = true; $('d-delete').hidden = false;
-    const box = $('d-embed'); box.textContent = '';
-    const parsed = parseInstagram(p.url);
-    if (parsed) {
-      const bq = document.createElement('blockquote');
-      bq.className = 'instagram-media';
-      bq.setAttribute('data-instgrm-permalink', parsed.url + '?utm_source=ig_embed');
-      bq.setAttribute('data-instgrm-version', '14');
-      const a = document.createElement('a'); a.href = parsed.url; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Chargement du post Instagram…';
-      bq.append(a); box.append(bq);
-      loadEmbedScript().then(() => window.instgrm && window.instgrm.Embeds.process()).catch(() => { a.textContent = 'Voir le post sur Instagram'; });
-    }
     openSheet('sheet-detail');
-    if (typeof p.lat === 'number' && view === 'map') map.panTo([p.lat, p.lng]);
+    if (hasPos(p) && map) map.panTo({ lat: p.lat, lng: p.lng });
+
+    // Infos Google à jour (photo, note, horaires), chargées à l'ouverture.
+    if (!p.place_id || !G) return;
+    try {
+      const place = new G.Place({ id: p.place_id });
+      await place.fetchFields({ fields: ['photos', 'rating', 'userRatingCount', 'primaryTypeDisplayName', 'regularOpeningHours', 'utcOffsetMinutes', 'websiteURI', 'businessStatus'] });
+      if (current !== p) return;
+      if (place.photos && place.photos[0]) {
+        hero.style.backgroundImage = `url("${place.photos[0].getURI({ maxWidth: 1000 }).replace(/"/g, '')}")`;
+        hero.classList.remove('none');
+      }
+      const bits = [];
+      if (place.rating) bits.push(`★ ${place.rating.toFixed(1)} (${place.userRatingCount || 0} avis)`);
+      if (place.primaryTypeDisplayName) bits.push(place.primaryTypeDisplayName);
+      if (place.businessStatus === 'CLOSED_PERMANENTLY') bits.push('Fermé définitivement');
+      $('d-sub').textContent = bits.join(' · ');
+      const oh = place.regularOpeningHours;
+      if (oh && oh.weekdayDescriptions && oh.weekdayDescriptions.length) {
+        const box = $('d-hours'); box.textContent = '';
+        let open = null; try { open = await place.isOpen(); } catch (e) { /* inconnu */ }
+        if (open !== null && open !== undefined) { box.append(el('span', open ? 'open' : 'closed', open ? 'Ouvert maintenant' : 'Fermé maintenant'), ' · '); }
+        const today = WEEK[new Date().getDay()];
+        const line = oh.weekdayDescriptions.find((l) => l.toLowerCase().startsWith(today)) || '';
+        box.append(line ? 'Aujourd\'hui ' + line.replace(/^[^:]+:\s*/, '') : '');
+        $('d-hours-row').hidden = false;
+      }
+      if (place.websiteURI && /^https?:\/\//.test(place.websiteURI)) {
+        const a = $('d-web'); a.href = place.websiteURI; a.textContent = place.websiteURI.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '');
+        $('d-web-row').hidden = false;
+      }
+    } catch (e) { /* infos Google facultatives */ }
   }
+  $('d-show-post').onclick = () => {
+    const parsed = parseInstagram(current && current.url); if (!parsed) return;
+    $('d-show-post').hidden = true;
+    const bq = el('blockquote', 'instagram-media');
+    bq.setAttribute('data-instgrm-permalink', parsed.url + '?utm_source=ig_embed');
+    bq.setAttribute('data-instgrm-version', '14');
+    const a = el('a', '', 'Chargement du post…'); a.href = parsed.url; a.target = '_blank'; a.rel = 'noopener';
+    bq.append(a); $('d-embed').append(bq);
+    loadEmbed().then(() => window.instgrm && window.instgrm.Embeds.process()).catch(() => { a.textContent = 'Voir le post sur Instagram'; });
+  };
   $('d-edit').onclick = () => { const p = current; closeSheet('sheet-detail'); openAdd(p); };
   $('d-delete').onclick = () => { $('d-delete').hidden = true; $('d-confirm').hidden = false; };
   $('d-delete-no').onclick = () => { $('d-delete').hidden = false; $('d-confirm').hidden = true; };
@@ -401,62 +528,55 @@
     catch (e) { toast('Échec de la suppression : ' + (e.message || e)); }
   };
 
-  // ---------- Vue liste / carte ----------
-  function toggleView() {
-    view = view === 'map' ? 'list' : 'map';
-    $('list').hidden = view !== 'list';
-    $('btn-view').textContent = view === 'map' ? 'Liste' : 'Carte';
-    $('btn-view').setAttribute('aria-label', view === 'map' ? 'Afficher la liste' : 'Afficher la carte');
-    if (view === 'map') setTimeout(() => map.invalidateSize(), 0);
-  }
-  $('btn-view').onclick = toggleView;
-  $('btn-add').onclick = () => {
-    if (!store.ready) { openSheet('sheet-settings'); return; }
-    openAdd();
-  };
+  // ---------- Boutons ----------
+  $('btn-add').onclick = () => { if (!store.ready) { openSheet('sheet-settings'); return; } openAdd(); };
+  $('btn-list').onclick = () => { renderList(); openSheet('sheet-list'); };
   $('btn-settings').onclick = () => openSheet('sheet-settings');
+  $('q').addEventListener('input', () => { query = $('q').value; renderAll(false); });
+  $('q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('q').blur(); renderAll(true); } });
+  $('btn-locate').onclick = () => {
+    if (!navigator.geolocation) { toast('Localisation indisponible'); return; }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => { if (!map) return; map.panTo({ lat: pos.coords.latitude, lng: pos.coords.longitude }); map.setZoom(15); },
+      () => toast('Autorisez la localisation dans Réglages > Safari'), { enableHighAccuracy: true, timeout: 8000 });
+  };
 
-  // ---------- Réglages / compte ----------
+  // ---------- Réglages ----------
   function renderAccount() {
     const box = $('s-account'); box.textContent = '';
-    const p = document.createElement('p'); p.className = 'hint';
     if (store.mode === 'local') {
-      p.textContent = 'Mode test : les adresses sont enregistrées sur ce téléphone seulement. Le partage entre vos deux téléphones s\'active une fois la base partagée configurée.';
-      box.append(p); $('form-login').hidden = true; return;
+      box.append(el('span', 'group-label', 'Partage'), el('p', 'hint', 'Mode test : les adresses sont enregistrées sur ce téléphone seulement. Le partage à deux s\'active dès que la base partagée est configurée.'));
+      $('form-login').hidden = true; return;
     }
     if (store.session) {
-      p.textContent = `Connecté : ${store.session.user.email}. La carte est partagée.`;
-      const out = document.createElement('button'); out.type = 'button'; out.className = 'secondary'; out.textContent = 'Se déconnecter';
-      out.onclick = async () => { await sb.auth.signOut(); };
-      box.append(p, out); $('form-login').hidden = true;
-    } else { $('form-login').hidden = false; }
+      box.append(el('span', 'group-label', 'Compte'), el('p', '', store.who), el('p', 'hint', 'La carte est partagée avec l\'autre compte.'));
+      const out = el('button', 'mini', 'Se déconnecter'); out.type = 'button'; out.onclick = () => sb.auth.signOut();
+      box.append(out); $('form-login').hidden = true;
+    } else { box.append(el('span', 'group-label', 'Compte')); $('form-login').hidden = false; }
   }
   $('form-login').addEventListener('submit', async (e) => {
     e.preventDefault();
     const msg = $('login-msg'); msg.textContent = 'Connexion…'; msg.classList.remove('err');
     const { error } = await sb.auth.signInWithPassword({ email: $('l-email').value.trim(), password: $('l-pass').value });
     if (error) { msg.textContent = 'E-mail ou mot de passe incorrect.'; msg.classList.add('err'); return; }
-    msg.textContent = ''; closeSheet('sheet-settings'); refresh(true);
+    msg.textContent = ''; closeSheet('sheet-settings');
   });
-
   $('btn-export').onclick = async () => {
     const json = JSON.stringify(places, null, 1);
     try { await navigator.clipboard.writeText(json); $('backup-msg').textContent = `${places.length} lieux copiés dans le presse-papiers.`; }
-    catch (e) { $('import-box').hidden = false; $('import-text').value = json; $('import-text').select(); $('backup-msg').textContent = 'Copie automatique refusée : le texte est sélectionné ci-dessus, copiez-le.'; }
+    catch (e) { $('import-box').hidden = false; $('import-text').value = json; $('import-text').select(); $('backup-msg').textContent = 'Copie automatique refusée : le texte est sélectionné ci-dessus.'; }
   };
   $('btn-import-toggle').onclick = () => { $('import-box').hidden = !$('import-box').hidden; };
   $('btn-import').onclick = async () => {
     const msg = $('backup-msg');
     try {
-      const arr = JSON.parse($('import-text').value);
-      if (!Array.isArray(arr)) throw new Error('format');
+      const arr = JSON.parse($('import-text').value); if (!Array.isArray(arr)) throw new Error();
       let n = 0;
       for (const r of arr) {
         if (!r || !r.name) continue;
         await store.save({
-          id: r.id || (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + n)),
-          name: String(r.name), url: r.url || null, address: r.address || null, collection: r.collection || null,
-          note: r.note || null, visited: !!r.visited,
+          id: r.id || uid(), name: String(r.name), url: r.url || null, address: r.address || null, collection: r.collection || null,
+          note: r.note || null, visited: !!r.visited, place_id: r.place_id || null,
           lat: typeof r.lat === 'number' ? r.lat : null, lng: typeof r.lng === 'number' ? r.lng : null,
           created_at: r.created_at || new Date().toISOString(),
         });
@@ -468,11 +588,18 @@
 
   // ---------- Démarrage ----------
   async function start() {
+    renderBanner();
+    const mapReady = initMap().catch((e) => {
+      if (e.message === 'nokey') showMapError('Carte non configurée', 'Ajoutez la clé Google Maps dans config.js.');
+      else showMapError('La carte ne se charge pas', 'Vérifiez la connexion internet, puis rouvrez l\'app.');
+    });
     await store.init();
-    await refresh(true);
+    places = await store.list().catch(() => []);
+    renderAll(false);
+    await mapReady;
+    renderAll(true);
     store.subscribe(() => refresh());
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
-    // Lien reçu en paramètre (?url=… ou ?text=…), par ex. depuis un Raccourci iOS.
     const params = new URLSearchParams(location.search);
     const incoming = params.get('url') || params.get('text') || params.get('title');
     if (incoming) {
@@ -483,10 +610,6 @@
   }
   start();
 
-  if ('serviceWorker' in navigator && location.protocol === 'https:') {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
-  }
-
-  // Exposé pour les tests.
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   window.__nosAdresses = { parseInstagram, guessAddress };
 })();
