@@ -13,7 +13,7 @@ Carte partagée des lieux repérés sur Instagram, pour deux iPhone. Application
 ## Clé Google Maps (obligatoire)
 1. console.cloud.google.com : créer un projet, lui associer un compte de facturation, créer un budget avec alerte.
 2. Bibliothèque : activer « Maps JavaScript API » et « Places API (New) ».
-3. Identifiants : créer une clé API, la restreindre aux sites `https://icheon04.github.io/*` et à ces deux API.
+3. Identifiants : créer une clé API, la restreindre aux sites `https://letseat.satria.fr/*` (et `https://icheon04.github.io/*`) et à ces deux API.
 4. Gestion des cartes : créer un ID de carte (JavaScript, vectoriel).
 5. Mettre la clé et l'ID de carte dans `config.js` (`googleMapsApiKey`, `googleMapId`).
 
