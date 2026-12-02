@@ -1,5 +1,5 @@
 // Garde l'application disponible hors ligne (la carte et la recherche d'adresse restent en ligne).
-const CACHE = 'nos-adresses-v5';
+const CACHE = 'nos-adresses-v6';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'config.js', 'manifest.webmanifest',
   'vendor/supabase.js', 'icons/icon-180.png', 'icons/icon-192.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL))); self.skipWaiting(); });

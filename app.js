@@ -595,12 +595,34 @@
   $('btn-settings').onclick = () => openSheet('sheet-settings');
   $('q').addEventListener('input', () => { query = $('q').value; renderAll(false); });
   $('q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('q').blur(); renderAll(true); } });
-  $('btn-locate').onclick = () => {
+  // Position actuelle : point bleu suivi en continu, avec cercle de précision.
+  let me = null;           // {lat, lng, acc}
+  let meMarker = null, meCircle = null, watchId = null, centerNext = false;
+  function showMe(pos) {
+    me = { lat: pos.coords.latitude, lng: pos.coords.longitude, acc: pos.coords.accuracy };
+    $('btn-locate').classList.add('on');
+    if (!map) return;
+    const p = { lat: me.lat, lng: me.lng };
+    if (!meMarker) {
+      meMarker = new G.AdvancedMarkerElement({ map, position: p, content: el('div', 'me-dot'), title: 'Vous êtes ici', zIndex: 1000 });
+      meCircle = new G.Circle({ map, center: p, radius: me.acc, clickable: false, strokeColor: '#0a84ff', strokeOpacity: .35, strokeWeight: 1, fillColor: '#0a84ff', fillOpacity: .12 });
+    } else { meMarker.position = p; meCircle.setCenter(p); meCircle.setRadius(me.acc); }
+    if (centerNext) { centerNext = false; map.panTo(p); if (map.getZoom() < 15) map.setZoom(15); }
+  }
+  function startWatch(center) {
     if (!navigator.geolocation) { toast('Localisation indisponible'); return; }
-    navigator.geolocation.getCurrentPosition(
-      (pos) => { if (!map) return; map.panTo({ lat: pos.coords.latitude, lng: pos.coords.longitude }); map.setZoom(15); },
-      () => toast('Autorisez la localisation dans Réglages > Safari'), { enableHighAccuracy: true, timeout: 8000 });
-  };
+    centerNext = center;
+    if (watchId !== null) { if (center && me) showMe({ coords: { latitude: me.lat, longitude: me.lng, accuracy: me.acc } }); return; }
+    watchId = navigator.geolocation.watchPosition(showMe, (err) => {
+      navigator.geolocation.clearWatch(watchId); watchId = null; $('btn-locate').classList.remove('on');
+      if (center) toast(err.code === 1 ? 'Autorisez la localisation : Réglages > Confidentialité > Service de localisation > Safari' : 'Position introuvable pour le moment');
+    }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 });
+  }
+  $('btn-locate').onclick = () => startWatch(true);
+  // Si la localisation est déjà autorisée, afficher le point bleu dès l'ouverture (sans déplacer la carte).
+  async function autoLocate() {
+    try { const st = await navigator.permissions.query({ name: 'geolocation' }); if (st.state === 'granted') startWatch(false); } catch (e) { /* non pris en charge */ }
+  }
 
   // ---------- Réglages ----------
   async function signInGoogle() {
@@ -728,6 +750,7 @@
     places = await store.list_().catch(() => []);
     renderAll(false);
     await mapReady;
+    autoLocate();
     renderAll(true);
     store.subscribe(() => refresh());
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
