@@ -14,6 +14,7 @@
 <link rel="icon" href="icons/icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="guide.css">
 </head>
 <body>
 <div id="map" aria-label="Carte des adresses"></div>
@@ -182,6 +183,10 @@
       </ol>
     </div>
     <div class="group">
+      <span class="group-label">Aide</span>
+      <button type="button" id="btn-guide" class="mini" style="align-self:flex-start">Comment utiliser l'app</button>
+    </div>
+    <div class="group">
       <span class="group-label">Sauvegarde</span>
       <div class="field-row wrap">
         <button type="button" id="btn-export" class="mini">Copier toutes les adresses</button>
@@ -196,10 +201,86 @@
   </div>
 </div>
 
+<!-- Guide d'utilisation : affiché à la première ouverture, puis depuis Réglages > Aide -->
+<div id="sheet-guide" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="g-title">
+  <div class="sheet-card tall guide">
+    <div class="grabber" aria-hidden="true"></div>
+    <div class="sheet-head"><span></span><button type="button" class="x" data-close aria-label="Fermer">✕</button></div>
+    <div class="guide-hero">
+      <img src="icons/icon-180.png" alt="">
+      <h2 id="g-title">Bienvenue&nbsp;!</h2>
+      <p>Les restos, bars et coins repérés sur Instagram, réunis sur une carte que vous partagez à deux.</p>
+    </div>
+
+    <section class="g-sec" id="g-install">
+      <h3><span class="g-ico" style="background:#1c7ed6" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg></span>Installer l'app sur l'iPhone</h3>
+      <ol>
+        <li>Ouvrez ce site dans <strong>Safari</strong>.</li>
+        <li>Touchez le bouton Partager <span class="g-key">⎙</span> en bas de l'écran.</li>
+        <li>Choisissez <strong>«&nbsp;Sur l'écran d'accueil&nbsp;»</strong>, puis «&nbsp;Ajouter&nbsp;».</li>
+      </ol>
+      <p class="hint">L'app s'ouvre ensuite en plein écran depuis son icône, comme une vraie app.</p>
+    </section>
+
+    <section class="g-sec">
+      <h3><span class="g-ico" style="background:#0ca678" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c1-3.5 3.5-5.5 6.5-5.5s5.5 2 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c1.8.7 3 2.5 3.5 5.2"/></svg></span>Se connecter et partager</h3>
+      <ul>
+        <li>Touchez le rond en haut à droite, puis <strong>«&nbsp;Continuer avec Google&nbsp;»</strong>.</li>
+        <li>Une liste est créée pour vous. Pour la partager, tapez l'e-mail Google de l'autre personne dans <strong>Mes listes</strong> puis «&nbsp;Partager&nbsp;».</li>
+        <li>Aucun e-mail n'est envoyé&nbsp;: prévenez-la. Elle voit la liste dès qu'elle se connecte avec ce compte Google, et vos ajouts apparaissent chez l'un et l'autre en direct.</li>
+        <li>Vous pouvez créer plusieurs listes («&nbsp;Paris&nbsp;», «&nbsp;Vacances&nbsp;»…) et passer de l'une à l'autre.</li>
+      </ul>
+    </section>
+
+    <section class="g-sec">
+      <h3><span class="g-ico" style="background:#d6336c" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r=".6"/></svg></span>Ajouter un post Instagram</h3>
+      <ol>
+        <li>Sur Instagram, sous le post, touchez l'avion en papier puis <strong>«&nbsp;Copier le lien&nbsp;»</strong>.</li>
+        <li>Dans l'app, touchez le gros bouton <span class="g-key">+</span>, puis <strong>«&nbsp;Coller&nbsp;»</strong>.</li>
+        <li>Revenez sur le post, touchez longuement la légende, «&nbsp;Copier&nbsp;», puis dans l'app <strong>«&nbsp;Coller la légende&nbsp;»</strong>.</li>
+        <li>L'IA trouve <strong>tous les lieux</strong> cités, avec un niveau de confiance&nbsp;: <span class="g-badge ok">Sûr</span> <span class="g-badge">Probable</span> <span class="g-badge warn">Incertain</span>. Cochez ceux à garder, puis «&nbsp;Ajouter&nbsp;».</li>
+        <li>Pas d'adresse dans la légende&nbsp;? Ajoutez une <strong>capture d'écran</strong> du post&nbsp;: l'IA lit le lieu tagué, le compte et l'enseigne.</li>
+      </ol>
+      <p class="hint">Un lieu déjà enregistré est signalé pour éviter les doublons. Vous pouvez aussi chercher un lieu par son nom, ou placer le repère à la main.</p>
+    </section>
+
+    <section class="g-sec">
+      <h3><span class="g-ico" style="background:#e8590c" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg></span>Explorer la carte</h3>
+      <ul>
+        <li>Chaque repère est un lieu, coloré selon sa <strong>collection</strong> (Resto, Bar, Café…). Choisissez la collection en ajoutant le lieu.</li>
+        <li>Les pastilles sous la recherche <strong>filtrent</strong> par collection. La barre de recherche trouve un lieu par nom, adresse ou note.</li>
+        <li>Le bouton flèche affiche <strong>votre position</strong> (point bleu). Le bouton «&nbsp;lieux&nbsp;» ouvre la liste complète.</li>
+      </ul>
+    </section>
+
+    <section class="g-sec">
+      <h3><span class="g-ico" style="background:#7048e8" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 11 21 3l-8 18-2-8z"/></svg></span>Sur la fiche d'un lieu</h3>
+      <ul>
+        <li>Touchez un repère&nbsp;: photo, adresse, horaires, site et le post Instagram d'origine.</li>
+        <li><strong>Itinéraire</strong> ouvre Plans pour y aller.</li>
+        <li>Vous y êtes allés&nbsp;? <strong>Modifier</strong> puis cochez <strong>«&nbsp;Déjà testé&nbsp;»</strong>&nbsp;: le repère prend une coche verte.</li>
+        <li>Ajoutez une note («&nbsp;réserver&nbsp;», «&nbsp;demander la terrasse&nbsp;»…) pour vous en souvenir.</li>
+      </ul>
+    </section>
+
+    <section class="g-sec" id="g-near" hidden>
+      <h3><span class="g-ico" style="background:#f59f00" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg></span>Être prévenu à proximité</h3>
+      <ul>
+        <li><strong>App ouverte</strong>&nbsp;: un bandeau apparaît en haut de la carte quand une adresse pas encore testée est à quelques minutes à pied. Réglez la distance dans Réglages, «&nbsp;À proximité&nbsp;».</li>
+        <li><strong>App fermée</strong>&nbsp;: un iPhone ne laisse pas une app web suivre votre position. Les étapes dans Réglages, «&nbsp;À proximité&nbsp;», créent un Raccourci iOS qui vous envoie une notification.</li>
+      </ul>
+    </section>
+
+    <button type="button" class="big guide-go" data-close>C'est parti</button>
+    <p class="guide-foot">Ce guide reste disponible dans Réglages, rubrique «&nbsp;Aide&nbsp;».</p>
+  </div>
+</div>
+
 <div id="toast" class="toast" role="status" hidden></div>
 
 <script src="config.js"></script>
 <script src="vendor/supabase.js"></script>
 <script src="app.js"></script>
+<script src="guide.js"></script>
 </body>
 </html>
