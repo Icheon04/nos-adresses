@@ -42,6 +42,15 @@ Sous le post : avion en papier > « Copier le lien ». Dans l'app : « + Ajouter
 
 Optionnel, Raccourci iOS dans la feuille de partage : action « Ouvrir les URL » avec `https://VOTRE-ADRESSE/?url=` suivi de l'entrée du raccourci. Limite iOS : il s'ouvre dans Safari et non dans l'app de l'écran d'accueil, donc utile seulement en mode partagé (connexion faite une fois dans Safari).
 
+## Alerte quand on passe près d'une adresse
+- **App ouverte** : un bandeau en haut de la carte montre l'adresse pas encore testée la plus proche (rayon réglable dans Réglages > À proximité : 5, 10, 15 ou 20 min à pied).
+- **App fermée** : iOS ne laisse pas une app web suivre la position en arrière-plan ni créer des zones de géorepérage. On passe donc par un Raccourci iOS (automatisation) qui envoie la position à la fonction Supabase `proches` ; elle répond par le texte de la notification, ou rien s'il n'y a rien autour. Un lieu n'est signalé qu'une fois toutes les 12 heures.
+
+Installation (une fois) :
+1. SQL Editor : relancer `supabase.sql` (ajoute la table `nearby_keys` et la fonction `nearby_for_key`).
+2. Edge Functions > Deploy a new function > Via Editor : nom `proches`, coller `supabase/functions/proches/index.ts`, Deploy. Puis dans les réglages de la fonction, **désactiver « Verify JWT »** (le Raccourci n'est pas connecté avec Google : c'est le lien personnel qui sert de clé). En ligne de commande : `supabase functions deploy proches` (lit `supabase/config.toml`).
+3. Dans l'app : Réglages > À proximité > « Activer la notification app fermée », « Tester ici », puis suivre les étapes affichées pour créer l'automatisation dans l'app Raccourcis.
+
 ## Limites connues
 - Instagram ne fournit ni les collections enregistrées ni, de façon fiable, le lieu tagué : l'adresse est confirmée à la main.
 - Les infos Google (photo, note, horaires) sont rechargées à l'ouverture de chaque fiche : seuls l'identifiant Google du lieu, le nom, l'adresse et la position sont enregistrés.

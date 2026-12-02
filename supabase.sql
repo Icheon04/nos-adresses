@@ -130,3 +130,52 @@ create policy "lieux: supprimer" on public.places for delete to authenticated us
 do $$ begin
   alter publication supabase_realtime add table public.places;
 exception when duplicate_object then null; end $$;
+
+-- Alertes « à proximité » (Raccourci iOS) : chaque personne a un lien personnel secret.
+-- Le Raccourci envoie la position ; la fonction « proches » répond par le texte de la notification.
+create table if not exists public.nearby_keys (
+  key uuid primary key default gen_random_uuid(),
+  user_id uuid not null unique default auth.uid() references auth.users on delete cascade,
+  minutes integer not null default 10 check (minutes between 1 and 60),
+  sent jsonb not null default '{}',
+  created_at timestamptz not null default now()
+);
+grant select, insert, update, delete on public.nearby_keys to authenticated;
+alter table public.nearby_keys enable row level security;
+drop policy if exists "alertes: les miennes" on public.nearby_keys;
+create policy "alertes: les miennes" on public.nearby_keys for all to authenticated
+  using (user_id = auth.uid()) with check (user_id = auth.uid());
+
+-- Lieux pas encore testés à moins de `minutes` à pied (≈ 70 m à vol d'oiseau par minute, détours compris),
+-- dans toutes les listes de la personne. Un même lieu n'est signalé qu'une fois toutes les 12 heures,
+-- sauf en mode essai (rien n'est retenu).
+create or replace function public.nearby_for_key(k uuid, my_lat double precision, my_lng double precision, essai boolean default false)
+returns table (id uuid, name text, address text, distance_m integer, minutes integer)
+language plpgsql security definer set search_path = public as $$
+declare u uuid; mins integer; s jsonb;
+begin
+  select nk.user_id, nk.minutes, nk.sent into u, mins, s from public.nearby_keys nk where nk.key = k for update;
+  if u is null then raise exception 'lien inconnu'; end if;
+  create temp table if not exists _proches (id uuid, name text, address text, distance_m integer, minutes integer) on commit drop;
+  truncate _proches;
+  insert into _proches
+    select x.id, x.name, x.address, round(x.m)::integer, greatest(1, round(x.m / 70))::integer
+    from (
+      select distinct on (p.id) p.id, p.name, p.address,
+        12742000 * asin(sqrt(power(sin(radians(p.lat - my_lat) / 2), 2)
+          + cos(radians(my_lat)) * cos(radians(p.lat)) * power(sin(radians(p.lng - my_lng) / 2), 2))) as m
+      from public.places p join public.list_members lm on lm.list_id = p.list_id and lm.user_id = u
+      where p.lat is not null and p.lng is not null and not p.visited
+    ) x
+    where x.m <= mins * 70
+      and (essai or coalesce((s ->> x.id::text)::timestamptz, '-infinity') < now() - interval '12 hours');
+  if not essai then
+    update public.nearby_keys nk set sent = (
+      select coalesce(jsonb_object_agg(e.key, e.value), '{}') from jsonb_each(nk.sent) e
+      where (e.value #>> '{}')::timestamptz > now() - interval '12 hours'
+    ) || coalesce((select jsonb_object_agg(pr.id::text, to_jsonb(now())) from _proches pr), '{}')
+    where nk.key = k;
+  end if;
+  return query select pr.id, pr.name, pr.address, pr.distance_m, pr.minutes from _proches pr order by pr.distance_m;
+end $$;
+revoke all on function public.nearby_for_key(uuid, double precision, double precision, boolean) from public, anon, authenticated;

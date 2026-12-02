@@ -29,6 +29,10 @@
   </div>
   <nav id="filters" class="filters" aria-label="Filtrer par collection"></nav>
   <div id="mode-banner" class="banner glass" hidden></div>
+  <div id="near" class="near glass" hidden role="status" aria-live="polite">
+    <button type="button" id="near-open" class="near-main"><span class="near-ico" aria-hidden="true">📍</span><span class="near-txt"><strong id="near-name"></strong><span id="near-sub"></span></span></button>
+    <button type="button" id="near-x" class="x" aria-label="Masquer">✕</button>
+  </div>
 </header>
 
 <!-- Boutons flottants du bas -->
@@ -172,6 +176,12 @@
       </div>
     </div>
     <div class="group" id="s-lists" hidden></div>
+    <div class="group" id="s-near">
+      <span class="group-label">À proximité</span>
+      <p class="hint">Prévenir quand une adresse pas encore testée est à moins de :</p>
+      <div id="near-radius" class="coll-picker"></div>
+      <div id="near-shortcut"></div>
+    </div>
     <div class="group">
       <span class="group-label">Ajouter depuis Instagram</span>
       <ol class="howto">

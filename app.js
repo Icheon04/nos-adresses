@@ -256,6 +256,7 @@
     const n = visible().length;
     $('count').textContent = `${n} lieu${n > 1 ? 'x' : ''}`;
     renderFilters(); renderMarkers(fit); renderList();
+    checkNear();
   }
 
   async function refresh(fit) {
@@ -278,7 +279,7 @@
   }
 
   // ---------- Feuilles ----------
-  function openSheet(id) { $(id).hidden = false; if (id === 'sheet-settings') renderAccount(); }
+  function openSheet(id) { $(id).hidden = false; if (id === 'sheet-settings') { renderAccount(); renderNearSettings(); } }
   function closeSheet(id) { $(id).hidden = true; if (id === 'sheet-add') clearDraft(); }
   document.querySelectorAll('.sheet').forEach((s) => {
     s.addEventListener('click', (e) => { if (e.target === s || e.target.closest('[data-close]')) closeSheet(s.id); });
@@ -870,6 +871,7 @@
   function showMe(pos) {
     me = { lat: pos.coords.latitude, lng: pos.coords.longitude, acc: pos.coords.accuracy };
     $('btn-locate').classList.add('on');
+    checkNear();
     if (!map) return;
     const p = { lat: me.lat, lng: me.lng };
     if (!meMarker) {
@@ -891,6 +893,117 @@
   // Si la localisation est déjà autorisée, afficher le point bleu dès l'ouverture (sans déplacer la carte).
   async function autoLocate() {
     try { const st = await navigator.permissions.query({ name: 'geolocation' }); if (st.state === 'granted') startWatch(false); } catch (e) { /* non pris en charge */ }
+  }
+
+  // ---------- À proximité ----------
+  // Dans l'app : bandeau avec l'adresse pas encore testée la plus proche, à moins de N minutes à pied.
+  // App fermée : iOS ne laisse pas une app web suivre la position en arrière-plan, donc un Raccourci iOS
+  // (automatisation) envoie la position à la fonction Supabase « proches », qui répond par le texte de la notification.
+  const NEAR_KEY = 'nos-adresses.near.min.v1';
+  const M_PER_MIN = 70; // à vol d'oiseau, détours des rues compris (≈ 85 m de trajet par minute)
+  let nearMin = 10;
+  try { nearMin = Number(localStorage.getItem(NEAR_KEY)) || 10; } catch (e) { /* rien */ }
+  const nearHidden = new Set();
+  let nearFirst = null;
+  function distM(a, b) {
+    const r = Math.PI / 180, dLat = (b.lat - a.lat) * r, dLng = (b.lng - a.lng) * r;
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLng / 2) ** 2;
+    return 12742000 * Math.asin(Math.sqrt(h));
+  }
+  const walkMin = (m) => Math.max(1, Math.round(m / M_PER_MIN));
+  function nearby() {
+    if (!me) return [];
+    return places.filter((p) => hasPos(p) && !p.visited)
+      .map((p) => ({ p, m: distM(me, p) }))
+      .filter((x) => x.m <= nearMin * M_PER_MIN)
+      .sort((a, b) => a.m - b.m);
+  }
+  function checkNear() {
+    const box = $('near'); if (!box) return;
+    const list = nearby().filter((x) => !nearHidden.has(x.p.id));
+    if (!list.length) { box.hidden = true; nearFirst = null; return; }
+    nearFirst = list[0].p;
+    $('near-name').textContent = nearFirst.name;
+    const more = list.length - 1;
+    $('near-sub').textContent = `À ${walkMin(list[0].m)} min à pied` + (more ? ` · et ${more} autre${more > 1 ? 's' : ''} près d'ici` : ' · pas encore testé');
+    box.hidden = false;
+  }
+  $('near-open').onclick = () => { if (nearFirst) openDetail(nearFirst); };
+  $('near-x').onclick = () => { nearby().forEach((x) => nearHidden.add(x.p.id)); checkNear(); };
+
+  function renderNearSettings() {
+    const pick = $('near-radius'); pick.textContent = '';
+    for (const n of [5, 10, 15, 20]) {
+      const c = btn(`${n} min à pied`, 'chip', async () => {
+        nearMin = n; try { localStorage.setItem(NEAR_KEY, String(n)); } catch (e) { /* rien */ }
+        nearHidden.clear(); checkNear(); renderNearSettings();
+        if (sb && store.session) await sb.from('nearby_keys').update({ minutes: n }).eq('user_id', store.session.user.id);
+      });
+      c.setAttribute('aria-pressed', String(n === nearMin)); pick.append(c);
+    }
+    renderShortcut();
+  }
+
+  async function renderShortcut() {
+    const box = $('near-shortcut'); box.textContent = '';
+    box.append(el('p', 'hint', 'Dans l\'app : un bandeau s\'affiche en haut de la carte. App fermée : iOS ne permet pas à une app web de suivre votre position, mais un Raccourci iOS peut le faire à votre place et vous envoyer une notification.'));
+    if (store.mode === 'local' || !store.session) { box.append(el('p', 'hint', 'Connectez-vous pour activer la notification app fermée.')); return; }
+    const { data, error } = await sb.from('nearby_keys').select('key,minutes').eq('user_id', store.session.user.id).maybeSingle();
+    if (error) { box.append(el('p', 'hint err', 'Notifications indisponibles : ' + (/nearby_keys/.test(error.message) ? 'relancez supabase.sql dans Supabase.' : error.message))); return; }
+    if (!data) {
+      box.append(btn('Activer la notification app fermée', 'big', async () => {
+        const r = await sb.from('nearby_keys').insert({ minutes: nearMin });
+        if (r.error) toast('Activation impossible : ' + r.error.message); else renderShortcut();
+      }));
+      return;
+    }
+    if (data.minutes !== nearMin) sb.from('nearby_keys').update({ minutes: nearMin }).eq('key', data.key).then(() => {});
+    const link = `${CFG.supabaseUrl}/functions/v1/proches?cle=${data.key}&lat=`;
+    const inp = el('input', 'near-link'); inp.type = 'text'; inp.readOnly = true; inp.value = link; inp.id = 'near-link'; inp.setAttribute('aria-label', 'Lien personnel');
+    const msg = el('p', 'hint');
+    const row = el('div', 'field-row wrap');
+    row.append(
+      btn('Copier le lien', 'mini', async () => {
+        try { await navigator.clipboard.writeText(link); msg.textContent = 'Lien copié.'; } catch (e) { inp.select(); msg.textContent = 'Sélectionnez le lien et copiez-le.'; }
+      }),
+      btn('Tester ici', 'mini', () => testShortcut(link, msg)),
+      btn('Nouveau lien', 'mini', async () => {
+        await sb.from('nearby_keys').delete().eq('key', data.key);
+        await sb.from('nearby_keys').insert({ minutes: nearMin });
+        toast('Nouveau lien créé : mettez à jour le Raccourci'); renderShortcut();
+      }),
+    );
+    const steps = el('ol', 'steps');
+    [
+      'Ouvrez l\'app Raccourcis, onglet « Automatisation », puis « + ».',
+      'Choisissez quand vérifier : « App » (quand Instagram, Plans ou Google Maps est ouvert) ou « Heure de la journée » (par exemple 12 h et 19 h). Cochez « Exécuter immédiatement », puis « Nouveau raccourci vide ».',
+      'Ajoutez l\'action « Obtenir l\'emplacement actuel ».',
+      'Ajoutez l\'action « Texte » et collez le lien. Juste après « lat= », touchez « Emplacement actuel » au-dessus du clavier, puis touchez la variable et choisissez « Latitude ». Tapez « &lng= » et ajoutez de la même façon « Longitude ».',
+      'Ajoutez « Obtenir le contenu de l\'URL » (il prend le Texte tout seul).',
+      'Ajoutez « Si » : « Contenu de l\'URL » « a une valeur », puis dedans « Afficher la notification » avec « Contenu de l\'URL ».',
+    ].forEach((t) => steps.append(el('li', '', t)));
+    box.append(el('span', 'group-label sub', 'Votre lien personnel'), inp, row, msg, steps,
+      el('p', 'hint', 'Le Raccourci ne prévient que s\'il y a une adresse pas encore testée assez près, et une seule fois toutes les 12 heures par lieu. Ne partagez pas ce lien.'));
+  }
+
+  function testShortcut(link, msg) {
+    msg.classList.remove('err'); msg.textContent = 'Test en cours…';
+    const run = async (lat, lng) => {
+      try {
+        const r = await fetch(`${link}${lat}&lng=${lng}&essai=1`);
+        const t = (await r.text()).trim();
+        if (!r.ok && !t) throw new Error(String(r.status));
+        msg.textContent = t ? 'Le Raccourci afficherait : ' + t : `Le lien fonctionne. Rien à moins de ${nearMin} min à pied d'ici, donc pas de notification.`;
+        if (!r.ok) msg.classList.add('err');
+      } catch (e) {
+        msg.classList.add('err');
+        msg.textContent = 'La fonction « proches » ne répond pas : installez-la dans Supabase (voir LISEZMOI), vérification JWT désactivée.';
+      }
+    };
+    if (me) { run(me.lat, me.lng); return; }
+    if (!navigator.geolocation) { msg.textContent = 'Localisation indisponible.'; return; }
+    navigator.geolocation.getCurrentPosition((p) => run(p.coords.latitude, p.coords.longitude),
+      () => { msg.classList.add('err'); msg.textContent = 'Autorisez la localisation pour tester.'; }, { timeout: 15000, maximumAge: 60000 });
   }
 
   // ---------- Réglages ----------
