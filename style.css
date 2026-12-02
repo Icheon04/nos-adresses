@@ -152,6 +152,23 @@ textarea { resize: vertical; }
 .ai-row .s { color: var(--muted); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-row .s.err { color: var(--danger); white-space: normal; }
 .ai-row.off { opacity: .75; }
+.ai-row { align-items: flex-start; }
+.ai-row input[type=checkbox] { margin-top: 13px; }
+.ai-row .meta, .ai-row .alts { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; margin-top: 4px; }
+.badge { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--fill); color: var(--muted); }
+.badge.ok { color: var(--ok); }
+.badge.warn { color: var(--danger); }
+.badge.done { color: var(--accent); }
+.clue { font-size: 12px; color: var(--muted); }
+.alt { border: 0; background: var(--fill); color: var(--accent); border-radius: 999px; padding: 4px 10px; font-size: 13px; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shots { display: flex; gap: 8px; flex-wrap: wrap; }
+.shot { position: relative; width: 64px; height: 96px; border-radius: 10px; background: var(--fill) center/cover; }
+.shot-x { position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; border-radius: 50%; border: 0; background: var(--fg); color: var(--card); font-size: 11px; font-weight: 700; display: grid; place-items: center; padding: 0; }
+.ai-loading { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--fill); font-size: 14px; font-weight: 500; }
+.ai-loading[hidden] { display: none; }
+.spinner { width: 18px; height: 18px; flex: none; border-radius: 50%; border: 2.5px solid var(--line); border-top-color: var(--accent); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
 
 .coll-picker { display: flex; flex-wrap: wrap; gap: 6px; }
 .coll-picker .chip { box-shadow: none; background: var(--fill); -webkit-backdrop-filter: none; backdrop-filter: none; }

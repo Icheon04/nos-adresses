@@ -392,12 +392,17 @@
   }
 
   // Légende → lieux (IA dans la fonction Supabase « lieux-legende », puis recherche Google Places)
-  let aiResults = [];   // [{name, city, address, query, found?: {...}, error?, checked}]
+  // 1) l'IA lit la légende et les captures ; 2) chaque lieu est cherché sur Google ;
+  // 3) seulement pour les lieux introuvables ou douteux, l'IA enquête sur le web (compte, marque, site…) ;
+  // 4) les lieux déjà dans la liste sont signalés et décochés.
+  let aiResults = [];   // [{name, city, address, query, confidence, clue, found, alts, doubt, existing, checked}]
   let aiRun = 0;
+  let shots = [];       // captures d'écran du post (data URL JPEG réduites)
   const aiAvailable = () => !!(sb && store.session);
   function updateAiButton() {
-    const has = $('f-caption').value.trim().length > 0;
+    const has = $('f-caption').value.trim().length > 0 || shots.length > 0;
     $('btn-ai').hidden = !aiAvailable() || !has;
+    $('btn-shot').hidden = !aiAvailable();
   }
   function onCaption() {
     updateAiButton();
@@ -423,8 +428,45 @@
   };
   $('btn-ai').onclick = () => findPlaces();
 
-  async function callAi(caption, url) {
-    const { data, error } = await sb.functions.invoke('lieux-legende', { body: { caption, url } });
+  // Captures d'écran : réduites sur le téléphone avant l'envoi (plus rapide, moins cher).
+  function shrink(file) {
+    return new Promise((res, rej) => {
+      const url = URL.createObjectURL(file); const img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, 1280 / Math.max(img.width, img.height));
+        const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+        res(c.toDataURL('image/jpeg', 0.8));
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('image illisible')); };
+      img.src = url;
+    });
+  }
+  function renderShots() {
+    const box = $('shots'); box.textContent = '';
+    shots.forEach((d, i) => {
+      const t = el('div', 'shot'); t.style.backgroundImage = `url("${d}")`;
+      const x = el('button', 'shot-x', '✕'); x.type = 'button'; x.setAttribute('aria-label', 'Retirer la capture');
+      x.onclick = () => { shots.splice(i, 1); renderShots(); updateAiButton(); };
+      t.append(x); box.append(t);
+    });
+    box.hidden = !shots.length;
+  }
+  $('btn-shot').onclick = () => $('f-shot').click();
+  $('f-shot').addEventListener('change', async (e) => {
+    const files = [...e.target.files].slice(0, 4 - shots.length); e.target.value = '';
+    for (const f of files) { try { shots.push(await shrink(f)); } catch (err) { toast('Image illisible'); } }
+    renderShots(); updateAiButton();
+    if (shots.length && aiAvailable()) findPlaces();
+  });
+
+  function setLoading(text) {
+    const box = $('ai-loading'); box.hidden = !text; $('ai-step').textContent = text || '';
+    $('btn-ai').disabled = !!text;
+  }
+
+  async function callAi(body) {
+    const { data, error } = await sb.functions.invoke('lieux-legende', { body });
     if (error) {
       let m = '';
       try { const j = await error.context.json(); m = j.error || ''; } catch (e) { /* rien */ }
@@ -434,56 +476,103 @@
     return data || { places: [] };
   }
 
-  async function findOnGoogle(it) {
-    const req = { textQuery: it.query || [it.name, it.address, it.city].filter(Boolean).join(', '), fields: PLACE_FIELDS, language: 'fr', maxResultCount: 1 };
-    if (!it.city && map) req.locationBias = map.getCenter();
-    const { places: res } = await G.Place.searchByText(req);
-    const place = res && res[0];
-    if (!place) return null;
+  function toFound(place, fallbackName) {
     const loc = place.location;
     return {
-      lat: loc.lat(), lng: loc.lng(), place_id: place.id, name: place.displayName || it.name, address: place.formattedAddress || '',
+      lat: loc.lat(), lng: loc.lng(), place_id: place.id, name: place.displayName || fallbackName, address: place.formattedAddress || '',
       rating: place.rating || null, ratingCount: place.userRatingCount || null,
       photo: place.photos && place.photos[0] ? place.photos[0].getURI({ maxWidth: 200, maxHeight: 200 }) : null,
     };
+  }
+  // Cherche un lieu sur Google (3 propositions) et garde en premier celle dont le nom ressemble le plus.
+  async function lookup(it) {
+    it.found = null; it.alts = []; it.doubt = false;
+    const req = { textQuery: it.query || [it.name, it.address, it.city].filter(Boolean).join(', '), fields: PLACE_FIELDS, language: 'fr', maxResultCount: 3 };
+    if (!it.city && map) req.locationBias = map.getCenter();
+    let res = [];
+    try { ({ places: res } = await G.Place.searchByText(req)); } catch (e) { res = []; }
+    const all = (res || []).map((p) => toFound(p, it.name));
+    if (!all.length) return;
+    const best = all.findIndex((f) => sameName(it.name, f.name));
+    if (best > 0) all.unshift(all.splice(best, 1)[0]);
+    it.found = all[0]; it.alts = all.slice(1);
+    it.doubt = best < 0;
+  }
+  const needsMore = (it) => !it.found || it.doubt || it.confidence === 'basse';
+  function finalize(items) {
+    const known = new Set(places.map((p) => p.place_id).filter(Boolean));
+    for (const it of items) {
+      it.existing = !!(it.found && known.has(it.found.place_id));
+      it.checked = !!it.found && !it.doubt && !it.existing;
+    }
   }
 
   // auto = lancé tout seul depuis le lien (sans légende) : reste discret en cas d'échec.
   async function findPlaces(auto) {
     if (!aiAvailable()) return;
     const caption = $('f-caption').value.trim(); const url = $('f-url').value.trim();
-    if (!caption && !url) { $('f-caption').focus(); return; }
-    const run = ++aiRun; const msg = $('caption-msg'); const btn = $('btn-ai');
-    msg.classList.remove('err'); msg.textContent = caption ? 'Lecture de la légende…' : 'Lecture du post…';
-    btn.disabled = true;
+    if (!caption && !url && !shots.length) { $('f-caption').focus(); return; }
+    const run = ++aiRun; const msg = $('caption-msg'); const stale = () => run !== aiRun;
+    msg.classList.remove('err'); msg.textContent = '';
+    aiResults = []; renderAi();
+    setLoading(shots.length ? 'L\'IA lit le post et les captures…' : caption ? 'L\'IA lit la légende…' : 'Lecture du post…');
     try {
-      const out = await callAi(caption, url);
-      if (run !== aiRun) return;
+      const base = { caption, url, images: shots };
+      const out = await callAi(base);
+      if (stale()) return;
       if (out.caption && !$('f-caption').value.trim()) { $('f-caption').value = out.caption; updateAiButton(); }
-      if (out.needCaption) { msg.textContent = auto ? 'Copiez la légende du post puis touchez « Coller la légende » pour retrouver les lieux.' : 'Instagram ne laisse pas lire ce post : collez sa légende.'; return; }
-      const items = (out.places || []).map((p) => ({ ...p, checked: true }));
-      if (!items.length) { msg.textContent = 'Aucun lieu trouvé dans la légende. Cherchez-le par son nom ci-dessous.'; return; }
+      if (out.needCaption) { msg.textContent = auto ? 'Copiez la légende du post puis touchez « Coller la légende », ou ajoutez une capture d\'écran.' : 'Instagram ne laisse pas lire ce post : collez sa légende ou ajoutez une capture.'; return; }
       if (!G) { msg.textContent = 'La carte n\'est pas chargée : impossible de chercher ces lieux sur Google.'; msg.classList.add('err'); return; }
-      msg.textContent = items.length > 1 ? `${items.length} lieux repérés, recherche sur Google…` : '1 lieu repéré, recherche sur Google…';
-      await Promise.all(items.map(async (it) => {
-        try { it.found = await findOnGoogle(it); } catch (e) { it.found = null; }
-        if (!it.found) it.checked = false;
-        else if (!sameName(it.name, it.found.name)) { it.doubt = true; it.checked = false; }
-      }));
-      if (run !== aiRun) return;
+      let items = out.places || [];
+
+      // Rien dans la légende : l'IA enquête sur tout le post (compte, marque, images…).
+      if (!items.length) {
+        setLoading('Aucune adresse dans la légende, l\'IA enquête sur le web…');
+        items = (await callAi({ ...base, mode: 'enqueter', places: [] })).places || [];
+        if (stale()) return;
+        if (!items.length) { msg.textContent = 'Aucun lieu trouvé. Ajoutez une capture d\'écran du post, ou cherchez le lieu par son nom ci-dessous.'; return; }
+      }
+
+      setLoading(items.length > 1 ? `${items.length} lieux repérés, recherche sur Google…` : '1 lieu repéré, recherche sur Google…');
+      await Promise.all(items.map(lookup));
+      if (stale()) return;
+
+      // Seulement les lieux introuvables ou douteux : enquête sur le web.
+      const todo = items.filter(needsMore);
+      if (todo.length) {
+        setLoading(todo.length > 1 ? `${todo.length} lieux sans adresse claire, l'IA enquête sur le web…` : 'Adresse pas claire, l\'IA enquête sur le web…');
+        try {
+          const more = (await callAi({ ...base, mode: 'enqueter', places: todo })).places || [];
+          if (stale()) return;
+          await Promise.all(todo.map(async (it, i) => {
+            const m = more[i]; if (!m || !m.query) return;
+            const before = { found: it.found, alts: it.alts, doubt: it.doubt };
+            const keepName = it.name;
+            Object.assign(it, m, { name: m.name || keepName, searched: true });
+            await lookup(it);
+            if (!it.found && before.found) Object.assign(it, before); // l'enquête n'a pas fait mieux
+          }));
+        } catch (e) { /* on garde les premiers résultats */ }
+        if (stale()) return;
+      }
+
+      finalize(items);
       aiResults = items;
-      const ok = items.filter((i) => i.found).length;
-      msg.textContent = ok === items.length ? '' : `${items.length - ok} lieu${items.length - ok > 1 ? 'x' : ''} introuvable${items.length - ok > 1 ? 's' : ''} sur Google.`;
+      const missing = items.filter((i) => !i.found).length; const dup = items.filter((i) => i.existing).length;
+      const parts = [];
+      if (missing) parts.push(`${missing} introuvable${missing > 1 ? 's' : ''} sur Google`);
+      if (dup) parts.push(`${dup} déjà dans vos adresses`);
+      msg.textContent = parts.length ? parts.join(', ') + '.' : '';
       clearDraft(); showPicked(); renderAi();
     } catch (e) {
-      if (run !== aiRun) return;
+      if (stale()) return;
       if (auto) { msg.textContent = 'Collez la légende du post pour retrouver les lieux automatiquement.'; return; }
       msg.textContent = 'Recherche automatique impossible : ' + (e.message || e); msg.classList.add('err');
-    } finally { if (run === aiRun) btn.disabled = false; }
+    } finally { if (!stale()) setLoading(''); }
   }
 
   // Google renvoie toujours un résultat : on décoche ceux dont le nom ne ressemble pas à celui de la légende.
-  const norm = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  const norm = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
   function sameName(a, b) {
     const A = norm(a); const B = norm(b);
     if (!A || !B) return false;
@@ -493,26 +582,46 @@
     return wa.some((w) => B.split(' ').includes(w));
   }
   const aiChecked = () => aiResults.filter((i) => i.found && i.checked);
+  const CONF = { haute: 'Sûr', moyenne: 'Probable', basse: 'Incertain' };
   function renderAi() {
     const box = $('ai-box'); const list = $('ai-list'); list.textContent = '';
     if (!aiResults.length) { box.hidden = true; $('place-search').hidden = !!draft; return; }
     box.hidden = false; $('place-search').hidden = true; $('place-picked').hidden = true; $('name-wrap').hidden = true;
     aiResults.forEach((it) => {
-      const row = el('label', 'ai-row' + (it.found ? '' : ' off'));
-      const cb = el('input'); cb.type = 'checkbox'; cb.checked = it.checked; cb.disabled = !it.found;
+      const row = el('div', 'ai-row' + (it.found && !it.existing ? '' : ' off'));
+      const cb = el('input'); cb.type = 'checkbox'; cb.checked = it.checked; cb.disabled = !it.found || it.existing;
+      cb.setAttribute('aria-label', it.found ? it.found.name : it.name);
       cb.onchange = () => { it.checked = cb.checked; updateAddMany(); };
       const ph = el('div', 'ph');
       if (it.found && it.found.photo) ph.style.backgroundImage = `url("${it.found.photo.replace(/"/g, '')}")`; else ph.innerHTML = svgPin;
+      ph.onclick = () => { if (!cb.disabled) { cb.checked = !cb.checked; cb.onchange(); } };
       const body = el('div', 'body');
-      body.append(el('div', 't', it.found ? it.found.name : it.name));
+      const title = el('div', 't', it.found ? it.found.name : it.name);
+      body.append(title);
       if (it.found) {
         body.append(el('div', 's', it.found.address));
-        if (it.doubt) body.append(el('div', 's err', `À vérifier : la légende dit « ${it.name} »`));
-      }
-      else {
+        const meta = el('div', 'meta');
+        if (it.existing) meta.append(el('span', 'badge done', 'Déjà dans vos adresses'));
+        else if (it.doubt) meta.append(el('span', 'badge warn', `À vérifier : le post dit « ${it.name} »`));
+        else if (it.confidence) meta.append(el('span', 'badge ' + (it.confidence === 'haute' ? 'ok' : it.confidence === 'basse' ? 'warn' : ''), CONF[it.confidence] || it.confidence));
+        if (it.clue && !it.existing) meta.append(el('span', 'clue', (it.searched ? 'Trouvé sur le web : ' : '') + it.clue));
+        body.append(meta);
+        if (it.alts && it.alts.length && !it.existing && (it.doubt || it.confidence !== 'haute')) {
+          const alts = el('div', 'alts'); alts.append(el('span', 'clue', 'Autres propositions :'));
+          it.alts.forEach((a, j) => {
+            const b = el('button', 'alt', a.name); b.type = 'button'; b.title = a.address;
+            b.onclick = () => {
+              it.alts[j] = it.found; it.found = a; it.doubt = !sameName(it.name, a.name);
+              it.existing = places.some((p) => p.place_id === a.place_id); it.checked = !it.existing; renderAi();
+            };
+            alts.append(b);
+          });
+          body.append(alts);
+        }
+      } else {
         const s = el('div', 's err', 'Introuvable sur Google. ');
         const b = el('button', 'link', 'Chercher à la main'); b.type = 'button';
-        b.onclick = (e) => { e.preventDefault(); aiResults = []; renderAi(); $('f-search').value = [it.name, it.city].filter(Boolean).join(' '); searchPlaces(); };
+        b.onclick = () => { aiResults = []; renderAi(); $('f-search').value = [it.name, it.city].filter(Boolean).join(' '); searchPlaces(); };
         s.append(b); body.append(s);
       }
       row.append(cb, ph, body); list.append(row);
@@ -524,7 +633,7 @@
     b.hidden = n === 0; b.textContent = n > 1 ? `Ajouter ces ${n} lieux` : 'Ajouter ce lieu';
     $('btn-save').textContent = n > 1 ? `Ajouter (${n})` : 'Enregistrer';
   }
-  function resetAi() { aiRun++; aiResults = []; renderAi(); updateAddMany(); $('btn-ai').disabled = false; }
+  function resetAi() { aiRun++; aiResults = []; renderAi(); updateAddMany(); setLoading(''); }
   $('btn-ai-other').onclick = () => { resetAi(); showPicked(); $('f-search').focus(); };
   $('btn-add-many').onclick = () => saveMany();
 
@@ -628,7 +737,7 @@
     $('f-name').value = f.name || '';
     $('f-address').value = f.address || '';
     $('f-search').value = ''; $('suggestions').textContent = '';
-    $('f-caption').value = f.caption || ''; checkUrl.last = null; aiRun++; aiResults = []; $('ai-box').hidden = true; $('btn-ai').disabled = false;
+    $('f-caption').value = f.caption || ''; checkUrl.last = null; aiRun++; aiResults = []; $('ai-box').hidden = true; setLoading(''); shots = []; renderShots();
     $('f-note').value = f.note || '';
     $('f-visited').checked = !!f.visited;
     ['url-msg', 'search-msg', 'caption-msg', 'save-msg'].forEach((id) => { $(id).textContent = ''; $(id).classList.remove('err'); });
