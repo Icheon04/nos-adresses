@@ -72,10 +72,14 @@
         <p id="url-msg" class="hint"></p>
         <div class="caption-box">
           <textarea id="f-caption" rows="3" placeholder="Légende du post : collez-la ici pour trouver les lieux"></textarea>
-          <div class="field-row">
+          <div class="field-row wrap">
             <button type="button" id="btn-paste-caption" class="mini">Coller la légende</button>
+            <button type="button" id="btn-shot" class="mini" hidden>Ajouter une capture</button>
             <button type="button" id="btn-ai" class="mini strong" hidden>Trouver les lieux</button>
           </div>
+          <input id="f-shot" type="file" accept="image/*" multiple hidden>
+          <div id="shots" class="shots" hidden></div>
+          <div id="ai-loading" class="ai-loading" role="status" aria-live="polite" hidden><span class="spinner" aria-hidden="true"></span><span id="ai-step"></span></div>
           <p id="caption-msg" class="hint"></p>
         </div>
       </div>
@@ -173,6 +177,7 @@
         <li>Sous le post, touchez l'avion en papier, puis « Copier le lien ».</li>
         <li>Ici, touchez le bouton +, puis « Coller ».</li>
         <li>Ouvrez la légende du post, touchez-la longuement puis « Copier », et ici « Coller la légende » : tous les lieux cités sont retrouvés, il ne reste qu'à cocher ceux à garder.</li>
+        <li>Si la légende ne donne pas l'adresse, ajoutez une capture d'écran du post (« Capture ») : l'IA lit le lieu tagué, le compte et l'enseigne, puis vérifie sur le web.</li>
         <li>Sinon, cherchez le lieu par son nom : l'adresse se remplit toute seule.</li>
       </ol>
     </div>
