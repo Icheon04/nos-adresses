@@ -32,7 +32,7 @@
         this.session = s;
         if (!changed) return;
         if (s) await this.loadLists(); else { this.lists = []; this.listId = null; }
-        refresh(true); renderAccount();
+        refresh(true); renderAccount(); loadInbox();
       });
     },
     get ready() { return this.mode === 'local' || (!!this.session && !!this.listId); },
@@ -279,7 +279,7 @@
   }
 
   // ---------- Feuilles ----------
-  function openSheet(id) { $(id).hidden = false; if (id === 'sheet-settings') { renderAccount(); renderNearSettings(); } }
+  function openSheet(id) { $(id).hidden = false; if (id === 'sheet-settings') { renderAccount(); renderNearSettings(); renderShareShortcut(); } }
   function closeSheet(id) { $(id).hidden = true; if (id === 'sheet-add') clearDraft(); }
   document.querySelectorAll('.sheet').forEach((s) => {
     s.addEventListener('click', (e) => { if (e.target === s || e.target.closest('[data-close]')) closeSheet(s.id); });
@@ -657,6 +657,7 @@
       }
       closeSheet('sheet-add');
       await refresh();
+      inboxDone();
       if (map && added.length === 1) { map.panTo({ lat: added[0].lat, lng: added[0].lng }); if (map.getZoom() < 14) map.setZoom(15); }
       else if (map && added.length > 1) { const bd = new G.LatLngBounds(); added.forEach((p) => bd.extend({ lat: p.lat, lng: p.lng })); map.fitBounds(bd, 80); }
       toast((n > 1 ? `${n} lieux ajoutés` : n === 1 ? 'Ajouté à la carte' : 'Rien de nouveau') + (skipped ? ` (${skipped} déjà dans la liste)` : ''));
@@ -732,6 +733,7 @@
 
   function openAdd(p) {
     const f = p || {};
+    inboxCur = null; $('inbox-step').hidden = true;
     $('add-title').textContent = f.id ? 'Modifier' : 'Nouveau lieu';
     $('f-id').value = f.id || '';
     $('f-url').value = f.url || '';
@@ -776,6 +778,7 @@
       await store.save(p);
       closeSheet('sheet-add');
       await refresh();
+      inboxDone();
       if (hasPos(p) && map) { map.panTo({ lat: p.lat, lng: p.lng }); if (map.getZoom() < 14) map.setZoom(15); }
       toast(hasPos(p) ? 'Ajouté à la carte' : 'Enregistré, sans repère');
     } catch (err) { msg.textContent = 'Échec de l\'enregistrement : ' + (err.message || err); msg.classList.add('err'); }
@@ -1006,6 +1009,98 @@
       () => { msg.classList.add('err'); msg.textContent = 'Autorisez la localisation pour tester.'; }, { timeout: 15000, maximumAge: 60000 });
   }
 
+
+  // ---------- Raccourci « Let's Eat » (feuille de partage d'Instagram) ----------
+  // Le Raccourci envoie le lien du post à la fonction Supabase « partage », qui le range dans la table inbox.
+  // Ici : un bandeau « N posts envoyés depuis Instagram » ; chaque post s'ouvre avec l'IA déjà lancée,
+  // et une fois enregistré (ou ignoré) le suivant s'ouvre tout seul.
+  let inbox = [];      // [{id, url, created_at}] du plus ancien au plus récent
+  let inboxCur = null; // post en cours de traitement
+  async function loadInbox() {
+    if (!sb || !store.session) { inbox = []; renderInbox(); return; }
+    const { data, error } = await sb.from('inbox').select('id,url,created_at').order('created_at');
+    inbox = error ? [] : data; renderInbox();
+  }
+  function renderInbox() {
+    const box = $('inbox'); if (!box) return;
+    const n = inbox.length;
+    box.hidden = !n || !store.ready;
+    $('inbox-name').textContent = n > 1 ? `${n} posts envoyés depuis Instagram` : '1 post envoyé depuis Instagram';
+  }
+  function processInbox() {
+    if (!inbox.length || !store.ready) return;
+    const it = inbox[0];
+    const ig = parseInstagram(it.url);
+    openAdd({ url: ig ? ig.url : it.url });
+    inboxCur = it;
+    $('inbox-pos').textContent = inbox.length > 1 ? `Envoyé depuis Instagram · 1 sur ${inbox.length}` : 'Envoyé depuis Instagram';
+    $('inbox-step').hidden = false;
+  }
+  async function inboxDone(next = true) {
+    const it = inboxCur; if (!it) return;
+    inboxCur = null; $('inbox-step').hidden = true;
+    inbox = inbox.filter((x) => x.id !== it.id); renderInbox();
+    await sb.from('inbox').delete().eq('id', it.id);
+    if (next && inbox.length) setTimeout(processInbox, 900);
+  }
+  $('inbox-open').onclick = processInbox;
+  $('inbox-skip').onclick = async () => {
+    const more = inbox.length > 1;
+    if (!more) closeSheet('sheet-add');
+    await inboxDone(false);
+    if (more) processInbox(); else toast('Post ignoré');
+  };
+
+  async function renderShareShortcut() {
+    const box = $('share-shortcut'); if (!box) return; box.textContent = '';
+    box.append(el('p', 'hint', 'Le plus simple : un Raccourci iOS « Let\'s Eat ». Dans Instagram, avion en papier, puis « Partager » et « Let\'s Eat » : le post arrive ici, l\'IA retrouve les lieux, il ne reste qu\'à cocher.'));
+    if (store.mode === 'local' || !store.session) { box.append(el('p', 'hint', 'Connectez-vous pour créer le Raccourci.')); return; }
+    const { data, error } = await sb.from('share_keys').select('key').eq('user_id', store.session.user.id).maybeSingle();
+    if (error) { box.append(el('p', 'hint err', 'Raccourci indisponible : ' + (/share_keys/.test(error.message) ? 'relancez supabase.sql dans Supabase.' : error.message))); return; }
+    if (!data) {
+      box.append(btn('Créer mon lien pour le Raccourci', 'big', async () => {
+        const r = await sb.from('share_keys').insert({});
+        if (r.error) toast('Création impossible : ' + r.error.message); else renderShareShortcut();
+      }));
+      return;
+    }
+    const link = `${CFG.supabaseUrl}/functions/v1/partage?cle=${data.key}&url=`;
+    const inp = el('input', 'near-link'); inp.type = 'text'; inp.readOnly = true; inp.value = link; inp.setAttribute('aria-label', 'Lien personnel du Raccourci');
+    const msg = el('p', 'hint');
+    const row = el('div', 'field-row wrap');
+    row.append(
+      btn('Copier le lien', 'mini', async () => {
+        try { await navigator.clipboard.writeText(link); msg.textContent = 'Lien copié.'; } catch (e) { inp.select(); msg.textContent = 'Sélectionnez le lien et copiez-le.'; }
+      }),
+      btn('Tester', 'mini', async () => {
+        msg.classList.remove('err'); msg.textContent = 'Test en cours…';
+        try {
+          const r = await fetch(`${CFG.supabaseUrl}/functions/v1/partage?cle=${data.key}&essai=1`);
+          const t = (await r.text()).trim();
+          if (!r.ok) throw new Error(t || String(r.status));
+          msg.textContent = t;
+        } catch (e) { msg.classList.add('err'); msg.textContent = 'La fonction « partage » ne répond pas : installez-la dans Supabase (voir LISEZMOI), vérification JWT désactivée.'; }
+      }),
+      btn('Nouveau lien', 'mini', async () => {
+        await sb.from('share_keys').delete().eq('key', data.key);
+        await sb.from('share_keys').insert({});
+        toast('Nouveau lien créé : mettez à jour le Raccourci'); renderShareShortcut();
+      }),
+    );
+    const steps = el('ol', 'steps');
+    [
+      'Touchez « Copier le lien » ci-dessus.',
+      'Ouvrez l\'app Raccourcis, onglet « Raccourcis », touchez « + ». Touchez le nom en haut et appelez-le « Let\'s Eat ».',
+      'Touchez ⓘ en bas (ou le nom en haut, puis « Détails ») et activez « Afficher dans la feuille de partage ». Un bloc « Recevoir … de la Feuille de partage » apparaît : touchez « Continuer » à droite de « Si aucune entrée » et choisissez « Obtenir le presse-papiers ».',
+      'Ajoutez l\'action « Texte ». Collez le lien, puis juste après « url= », touchez « Entrée du raccourci » au-dessus du clavier.',
+      'Ajoutez l\'action « Obtenir le contenu de l\'URL » (elle prend le Texte toute seule).',
+      'Ajoutez l\'action « Afficher la notification » et mettez-y « Contenu de l\'URL ». Touchez OK.',
+      'Dans Instagram : avion en papier sous le post, puis « Partager » (ou « Plus »), et « Let\'s Eat » dans la liste. La première fois, touchez « Toujours autoriser ».',
+    ].forEach((t) => steps.append(el('li', '', t)));
+    box.append(el('span', 'group-label sub', 'Votre lien personnel'), inp, row, msg, steps,
+      el('p', 'hint', 'Chacun crée son propre Raccourci depuis son téléphone. Les posts envoyés s\'affichent en haut de la carte à la prochaine ouverture de l\'app. Ne partagez pas ce lien.'));
+  }
+
   // ---------- Réglages ----------
   async function signInGoogle() {
     const msg = $('login-msg'); msg.textContent = 'Ouverture de Google…'; msg.classList.remove('err');
@@ -1135,7 +1230,8 @@
     autoLocate();
     renderAll(true);
     store.subscribe(() => refresh());
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+    loadInbox();
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(); loadInbox(); } });
     const params = new URLSearchParams(location.search);
     const incoming = params.get('url') || params.get('text') || params.get('title');
     if (incoming) {

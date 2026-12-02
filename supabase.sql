@@ -179,3 +179,47 @@ begin
   return query select pr.id, pr.name, pr.address, pr.distance_m, pr.minutes from _proches pr order by pr.distance_m;
 end $$;
 revoke all on function public.nearby_for_key(uuid, double precision, double precision, boolean) from public, anon, authenticated;
+
+-- Raccourci iOS « Let's Eat » dans la feuille de partage d'Instagram : chaque personne a un lien personnel secret.
+-- Le Raccourci envoie le lien du post à la fonction « partage », qui le range dans « inbox » ;
+-- l'app affiche ensuite « N posts envoyés depuis Instagram » et lance l'IA sur chacun.
+create table if not exists public.share_keys (
+  key uuid primary key default gen_random_uuid(),
+  user_id uuid not null unique default auth.uid() references auth.users on delete cascade,
+  created_at timestamptz not null default now()
+);
+create table if not exists public.inbox (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users on delete cascade,
+  url text not null,
+  created_at timestamptz not null default now(),
+  unique (user_id, url)
+);
+grant select, insert, update, delete on public.share_keys to authenticated;
+grant select, delete on public.inbox to authenticated;
+alter table public.share_keys enable row level security;
+alter table public.inbox enable row level security;
+drop policy if exists "partage: le mien" on public.share_keys;
+create policy "partage: le mien" on public.share_keys for all to authenticated
+  using (user_id = auth.uid()) with check (user_id = auth.uid());
+drop policy if exists "boîte: la mienne" on public.inbox;
+create policy "boîte: la mienne" on public.inbox for all to authenticated using (user_id = auth.uid());
+
+-- Appelée seulement par la fonction « partage » (pas depuis l'app) : range un post, sans doublon, 200 au plus.
+-- Renvoie le nombre de posts en attente. essai = vérifie le lien sans rien ranger.
+create or replace function public.inbox_add(k uuid, u text, essai boolean default false)
+returns integer language plpgsql security definer set search_path = public as $$
+declare uid uuid; n integer;
+begin
+  select sk.user_id into uid from public.share_keys sk where sk.key = k;
+  if uid is null then raise exception 'lien inconnu'; end if;
+  if not essai then
+    insert into public.inbox (user_id, url) values (uid, left(u, 2000))
+      on conflict (user_id, url) do update set created_at = now();
+    delete from public.inbox where id in (
+      select i.id from public.inbox i where i.user_id = uid order by i.created_at desc offset 200);
+  end if;
+  select count(*) into n from public.inbox where user_id = uid;
+  return n;
+end $$;
+revoke all on function public.inbox_add(uuid, text, boolean) from public, anon, authenticated;

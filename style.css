@@ -253,3 +253,7 @@ textarea { resize: vertical; }
 .near-link { font-size: 13px !important; font-family: ui-monospace, Menlo, monospace; }
 .steps { margin: 0; padding-left: 20px; font-size: 14px; display: flex; flex-direction: column; gap: 6px; }
 .steps code { background: var(--fill); border-radius: 5px; padding: 1px 5px; font-size: 13px; }
+
+/* Posts envoyés par le Raccourci « Let's Eat » */
+.inbox-step { margin: 0 0 10px; font-size: 14px; color: var(--muted); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.inbox-step .link { padding: 0; }
