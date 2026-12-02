@@ -2,3 +2,7 @@
 # « proches » est appelée par le Raccourci iOS sans connexion Google : le lien personnel sert de clé.
 [functions.proches]
 verify_jwt = false
+
+# « partage » est appelée par le Raccourci iOS de la feuille de partage d'Instagram, avec le lien personnel comme clé.
+[functions.partage]
+verify_jwt = false

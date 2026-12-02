@@ -40,7 +40,15 @@ L'app doit être servie en HTTPS (GitHub Pages, Netlify, Cloudflare Pages…).
 ## Ajouter un post depuis Instagram
 Sous le post : avion en papier > « Copier le lien ». Dans l'app : « + Ajouter un post » > « Coller ».
 
-Optionnel, Raccourci iOS dans la feuille de partage : action « Ouvrir les URL » avec `https://VOTRE-ADRESSE/?url=` suivi de l'entrée du raccourci. Limite iOS : il s'ouvre dans Safari et non dans l'app de l'écran d'accueil, donc utile seulement en mode partagé (connexion faite une fois dans Safari).
+### En un geste : Raccourci iOS « Let's Eat »
+iOS ne laisse pas une app web apparaître dans la feuille de partage, et un Raccourci ne sait pas ouvrir l'app de l'écran d'accueil (seulement Safari, où il faudrait se reconnecter). Le Raccourci envoie donc le lien du post à la fonction Supabase `partage`, qui le range dans la table `inbox`. À la prochaine ouverture, l'app affiche « N posts envoyés depuis Instagram » : chaque post s'ouvre avec l'IA déjà lancée, et après « Ajouter » (ou « Ignorer ce post ») le suivant s'ouvre tout seul.
+
+Installation (une fois) :
+1. SQL Editor : relancer `supabase.sql` (ajoute les tables `share_keys`, `inbox` et la fonction `inbox_add`).
+2. Edge Functions > Deploy a new function > Via Editor : nom `partage`, coller `supabase/functions/partage/index.ts`, Deploy. Puis **désactiver « Verify JWT »** dans ses réglages. En ligne de commande : `supabase functions deploy partage`.
+3. Sur chaque iPhone : Réglages de l'app > Ajouter depuis Instagram > « Créer mon lien pour le Raccourci », « Tester », puis suivre les étapes affichées.
+
+Autre possibilité, sans fonction Supabase : action « Ouvrir les URL » avec `https://VOTRE-ADRESSE/?url=` suivi de l'entrée du raccourci (s'ouvre dans Safari, pas dans l'app de l'écran d'accueil).
 
 ## Alerte quand on passe près d'une adresse
 - **App ouverte** : un bandeau en haut de la carte montre l'adresse pas encore testée la plus proche (rayon réglable dans Réglages > À proximité : 5, 10, 15 ou 20 min à pied).
