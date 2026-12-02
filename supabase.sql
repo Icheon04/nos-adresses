@@ -79,6 +79,11 @@ begin
   return n;
 end $$;
 
+-- Droits de base pour les personnes connectées (les règles ci-dessous filtrent ensuite les lignes).
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.lists, public.list_members, public.list_invites, public.places to authenticated;
+grant execute on function public.is_member(uuid), public.accept_invites() to authenticated;
+
 -- Règles d'accès : on ne voit et ne modifie que les listes dont on est membre.
 alter table public.lists enable row level security;
 alter table public.list_members enable row level security;
