@@ -16,21 +16,80 @@
   const readLocal = () => { try { return JSON.parse(localStorage.getItem(LOCAL_KEY) || '[]'); } catch (e) { return []; } };
   const writeLocal = (a) => { try { localStorage.setItem(LOCAL_KEY, JSON.stringify(a)); } catch (e) { throw new Error('stockage du téléphone indisponible'); } };
 
+  const LIST_KEY = 'nos-adresses.list.v1';
   const store = {
     mode: sb ? 'shared' : 'local',
     session: null,
+    lists: [],
+    listId: null,
     async init() {
       if (!sb) return;
       const { data } = await sb.auth.getSession();
       this.session = data.session;
-      sb.auth.onAuthStateChange((_e, s) => { this.session = s; refresh(true); renderAccount(); });
+      if (this.session) await this.loadLists();
+      sb.auth.onAuthStateChange(async (ev, s) => {
+        const changed = (s && s.user.id) !== (this.session && this.session.user.id);
+        this.session = s;
+        if (!changed) return;
+        if (s) await this.loadLists(); else { this.lists = []; this.listId = null; }
+        refresh(true); renderAccount();
+      });
     },
-    get ready() { return this.mode === 'local' || !!this.session; },
+    get ready() { return this.mode === 'local' || (!!this.session && !!this.listId); },
     get who() { return this.session ? this.session.user.email : ''; },
-    async list() {
+    get list() { return this.lists.find((l) => l.id === this.listId) || null; },
+    // Accepte les invitations reçues, crée une première liste si besoin, choisit la liste active.
+    async loadLists() {
+      try { await sb.rpc('accept_invites'); } catch (e) { /* facultatif */ }
+      let { data, error } = await sb.from('lists').select('*').order('created_at');
+      if (error) { toast('Listes indisponibles : ' + error.message); return; }
+      if (!data.length) {
+        const r = await sb.from('lists').insert({ name: 'Mes adresses' }).select().single();
+        if (r.error) { toast('Création de la liste impossible : ' + r.error.message); return; }
+        data = [r.data];
+      }
+      this.lists = data;
+      let saved = null; try { saved = localStorage.getItem(LIST_KEY); } catch (e) { /* rien */ }
+      this.listId = (data.find((l) => l.id === saved) || data[0]).id;
+    },
+    setList(id) {
+      this.listId = id; try { localStorage.setItem(LIST_KEY, id); } catch (e) { /* rien */ }
+    },
+    async createList(name) {
+      const { data, error } = await sb.from('lists').insert({ name }).select().single();
+      if (error) throw error;
+      this.lists.push(data); this.setList(data.id); return data;
+    },
+    async renameList(name) {
+      const { error } = await sb.from('lists').update({ name }).eq('id', this.listId);
+      if (error) throw error;
+      this.list.name = name;
+    },
+    async members() {
+      const [m, i] = await Promise.all([
+        sb.from('list_members').select('user_id,email,role').eq('list_id', this.listId),
+        sb.from('list_invites').select('email').eq('list_id', this.listId),
+      ]);
+      if (m.error) throw m.error;
+      return { members: m.data || [], invites: (i.data || []).map((x) => x.email) };
+    },
+    async invite(email) {
+      const { error } = await sb.from('list_invites').insert({ list_id: this.listId, email: email.toLowerCase() });
+      if (error && error.code !== '23505') throw error;
+    },
+    async cancelInvite(email) {
+      const { error } = await sb.from('list_invites').delete().eq('list_id', this.listId).eq('email', email);
+      if (error) throw error;
+    },
+    async leaveList() {
+      const { error } = await sb.from('list_members').delete().eq('list_id', this.listId).eq('user_id', this.session.user.id);
+      if (error) throw error;
+      await this.loadLists();
+    },
+    async list_() {
       if (this.mode === 'local') return readLocal();
-      if (!this.session) return [];
-      const { data, error } = await sb.from('places').select('*').order('created_at', { ascending: false });
+      if (!this.session || !this.listId) return [];
+      const { data, error } = await sb.from('places').select('*').eq('list_id', this.listId).order('created_at', { ascending: false });
       if (error) throw error;
       return data;
     },
@@ -40,7 +99,7 @@
         if (i >= 0) all[i] = p; else all.unshift(p);
         writeLocal(all); return p;
       }
-      const row = { ...p, added_by: p.added_by || this.who };
+      const row = { ...p, list_id: p.list_id || this.listId, added_by: p.added_by || this.who };
       const { data, error } = await sb.from('places').upsert(row).select().single();
       if (error) throw error;
       return data;
@@ -199,7 +258,7 @@
   }
 
   async function refresh(fit) {
-    try { places = await store.list(); renderAll(fit); }
+    try { places = await store.list_(); renderAll(fit); }
     catch (e) { toast('Chargement impossible : ' + (e.message || e)); }
     renderBanner();
   }
@@ -208,10 +267,11 @@
     const b = $('mode-banner'); b.textContent = '';
     if (store.mode === 'local') { b.append('Mode test : les adresses restent sur ce téléphone.'); b.hidden = false; }
     else if (!store.session) {
-      b.append('Connectez-vous pour voir votre carte. ');
+      b.append('Connectez-vous avec Google pour voir vos adresses. ');
       const btn = el('button', '', 'Se connecter'); btn.type = 'button'; btn.onclick = () => openSheet('sheet-settings');
       b.append(btn); b.hidden = false;
     } else b.hidden = true;
+    $('q').placeholder = store.list ? `Rechercher dans « ${store.list.name} »` : 'Rechercher dans nos adresses';
     $('btn-settings').textContent = store.who ? initial(store.who) : '';
     if (!store.who) $('btn-settings').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>';
   }
@@ -542,25 +602,89 @@
   };
 
   // ---------- Réglages ----------
-  function renderAccount() {
+  async function signInGoogle() {
+    const msg = $('login-msg'); msg.textContent = 'Ouverture de Google…'; msg.classList.remove('err');
+    const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname } });
+    if (error) { msg.textContent = 'Connexion Google impossible : ' + error.message; msg.classList.add('err'); }
+  }
+  $('btn-google').onclick = signInGoogle;
+
+  function btn(label, cls, fn) { const b = el('button', cls, label); b.type = 'button'; b.onclick = fn; return b; }
+
+  async function renderAccount() {
     const box = $('s-account'); box.textContent = '';
+    const lists = $('s-lists'); lists.textContent = ''; lists.hidden = true;
     if (store.mode === 'local') {
-      box.append(el('span', 'group-label', 'Partage'), el('p', 'hint', 'Mode test : les adresses sont enregistrées sur ce téléphone seulement. Le partage à deux s\'active dès que la base partagée est configurée.'));
+      box.append(el('span', 'group-label', 'Partage'), el('p', 'hint', 'Mode test : les adresses sont enregistrées sur ce téléphone seulement. Le partage s\'active dès que la base partagée est configurée.'));
       $('form-login').hidden = true; return;
     }
-    if (store.session) {
-      box.append(el('span', 'group-label', 'Compte'), el('p', '', store.who), el('p', 'hint', 'La carte est partagée avec l\'autre compte.'));
-      const out = el('button', 'mini', 'Se déconnecter'); out.type = 'button'; out.onclick = () => sb.auth.signOut();
-      box.append(out); $('form-login').hidden = true;
-    } else { box.append(el('span', 'group-label', 'Compte')); $('form-login').hidden = false; }
+    if (!store.session) { box.append(el('span', 'group-label', 'Compte')); $('form-login').hidden = false; return; }
+    $('form-login').hidden = true;
+    box.append(el('span', 'group-label', 'Compte'), el('p', '', store.who), btn('Se déconnecter', 'mini', () => sb.auth.signOut()));
+    if (!store.list) return;
+
+    // Listes : choisir, créer, renommer
+    lists.hidden = false;
+    lists.append(el('span', 'group-label', 'Mes listes'));
+    const pick = el('div', 'coll-picker');
+    for (const l of store.lists) {
+      const c = btn(l.name, 'chip', () => { store.setList(l.id); refresh(true); renderAccount(); });
+      c.setAttribute('aria-pressed', String(l.id === store.listId)); pick.append(c);
+    }
+    pick.append(btn('+ Nouvelle liste', 'chip', () => { newRow.hidden = false; newIn.focus(); }));
+    lists.append(pick);
+    const newRow = el('div', 'field-row'); newRow.hidden = true;
+    const newIn = el('input'); newIn.type = 'text'; newIn.id = 'new-list'; newIn.placeholder = 'Nom de la liste';
+    newRow.append(newIn, btn('Créer', 'mini', async () => {
+      const v = newIn.value.trim(); if (!v) return;
+      try { await store.createList(v); refresh(true); renderAccount(); } catch (e) { toast('Création impossible : ' + e.message); }
+    }));
+    lists.append(newRow);
+
+    // Partage de la liste active
+    const cur = store.list;
+    const head = el('div', 'list-head');
+    head.append(el('strong', '', cur.name), btn('Renommer', 'link', () => { renRow.hidden = false; renIn.value = cur.name; renIn.focus(); }));
+    lists.append(head);
+    const renRow = el('div', 'field-row'); renRow.hidden = true;
+    const renIn = el('input'); renIn.type = 'text'; renIn.id = 'rename-list';
+    renRow.append(renIn, btn('OK', 'mini', async () => {
+      const v = renIn.value.trim(); if (!v) return;
+      try { await store.renameList(v); renderAccount(); renderBanner(); } catch (e) { toast('Renommage impossible : ' + e.message); }
+    }));
+    lists.append(renRow);
+
+    const who = el('div', 'members'); lists.append(who);
+    try {
+      const { members, invites } = await store.members();
+      for (const m of members) {
+        const r = el('div', 'member');
+        r.append(el('span', '', (m.email || 'Membre') + (m.user_id === store.session.user.id ? ' (vous)' : '')), el('span', 'hint', m.role === 'owner' ? 'Propriétaire' : 'Membre'));
+        who.append(r);
+      }
+      for (const e of invites) {
+        const r = el('div', 'member');
+        r.append(el('span', '', e), btn('Annuler l\'invitation', 'link', async () => { await store.cancelInvite(e).catch(() => {}); renderAccount(); }));
+        who.append(r);
+      }
+    } catch (e) { who.append(el('p', 'hint err', 'Membres indisponibles : ' + e.message)); }
+
+    const inv = el('div', 'field-row');
+    const invIn = el('input'); invIn.type = 'email'; invIn.id = 'invite-email'; invIn.placeholder = 'E-mail Google à inviter'; invIn.autocomplete = 'off';
+    const invMsg = el('p', 'hint');
+    inv.append(invIn, btn('Partager', 'mini', async () => {
+      const v = invIn.value.trim();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) { invMsg.textContent = 'Saisissez une adresse e-mail valide.'; invMsg.classList.add('err'); return; }
+      try { await store.invite(v); renderAccount(); toast(`${v} peut maintenant rejoindre la liste`); }
+      catch (e) { invMsg.textContent = 'Partage impossible : ' + e.message; invMsg.classList.add('err'); }
+    }));
+    lists.append(inv, invMsg, el('p', 'hint', 'La personne voit la liste dès qu\'elle se connecte avec ce compte Google. Aucun e-mail n\'est envoyé : prévenez-la.'));
+    if (store.lists.length > 1) {
+      lists.append(btn('Quitter cette liste', 'link danger', async () => {
+        try { await store.leaveList(); refresh(true); renderAccount(); renderBanner(); } catch (e) { toast('Impossible de quitter : ' + e.message); }
+      }));
+    }
   }
-  $('form-login').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const msg = $('login-msg'); msg.textContent = 'Connexion…'; msg.classList.remove('err');
-    const { error } = await sb.auth.signInWithPassword({ email: $('l-email').value.trim(), password: $('l-pass').value });
-    if (error) { msg.textContent = 'E-mail ou mot de passe incorrect.'; msg.classList.add('err'); return; }
-    msg.textContent = ''; closeSheet('sheet-settings');
-  });
   $('btn-export').onclick = async () => {
     const json = JSON.stringify(places, null, 1);
     try { await navigator.clipboard.writeText(json); $('backup-msg').textContent = `${places.length} lieux copiés dans le presse-papiers.`; }
@@ -594,7 +718,8 @@
       else showMapError('La carte ne se charge pas', 'Vérifiez la connexion internet, puis rouvrez l\'app.');
     });
     await store.init();
-    places = await store.list().catch(() => []);
+    renderBanner();
+    places = await store.list_().catch(() => []);
     renderAll(false);
     await mapReady;
     renderAll(true);

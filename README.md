@@ -21,12 +21,15 @@ Carte partagée des lieux repérés sur Instagram, pour deux iPhone. Application
 - **Mode test** (par défaut, `config.js` vide) : les données restent sur le téléphone.
 - **Mode partagé** : remplir `config.js` avec un projet Supabase gratuit. Les deux comptes voient et modifient la même carte, mise à jour en direct.
 
-## Activer le mode partagé (Supabase, gratuit)
-1. Créer un compte sur supabase.com, puis un projet (région Europe).
-2. SQL Editor > New query : coller le contenu de `supabase.sql`, puis Run.
-3. Authentication > Users > Add user : créer vos deux comptes (e-mail + mot de passe, cocher « Auto confirm »).
-4. Authentication > Sign In / Providers : désactiver « Allow new users to sign up » (personne d'autre ne peut créer de compte).
-5. Project Settings > API : copier « Project URL » et la clé « anon public » dans `config.js`.
+## Activer le partage (Supabase + connexion Google)
+1. supabase.com : créer un projet (région Europe).
+2. SQL Editor : coller `supabase.sql`, puis Run (tables listes, membres, invitations, lieux et règles d'accès).
+3. Google Cloud (même projet que la clé Maps) > Google Auth Platform : Branding, Audience « Externe » publiée, client OAuth « Application Web » avec l'origine `https://letseat.satria.fr` et l'URI de redirection `https://<projet>.supabase.co/auth/v1/callback`.
+4. Supabase > Authentication > Sign In / Providers > Google : activer, coller l'ID client et le secret. Laisser les inscriptions ouvertes.
+5. Supabase > Authentication > URL Configuration : Site URL `https://letseat.satria.fr`, Redirect URLs `https://letseat.satria.fr/**`.
+6. Mettre le Project URL et la clé anon (ou publishable) dans `config.js`.
+
+Chaque compte Google obtient sa liste « Mes adresses ». Réglages > Mes listes permet de créer d'autres listes et de les partager en saisissant l'e-mail Google d'une autre personne : elle rejoint la liste à sa prochaine connexion.
 
 ## Installer sur iPhone
 L'app doit être servie en HTTPS (GitHub Pages, Netlify, Cloudflare Pages…).

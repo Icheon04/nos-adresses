@@ -1,6 +1,37 @@
--- À coller dans Supabase > SQL Editor > New query, puis "Run".
+-- Let's eat / Nos adresses : listes d'adresses partagées, connexion Google.
+-- À coller dans Supabase > SQL Editor > New query, puis "Run". Peut être relancé sans risque.
+
+-- Listes
+create table if not exists public.lists (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  owner_id uuid not null default auth.uid() references auth.users on delete cascade,
+  created_at timestamptz not null default now()
+);
+
+-- Membres d'une liste (le créateur y est ajouté automatiquement)
+create table if not exists public.list_members (
+  list_id uuid not null references public.lists on delete cascade,
+  user_id uuid not null references auth.users on delete cascade,
+  email text,
+  role text not null default 'member',
+  created_at timestamptz not null default now(),
+  primary key (list_id, user_id)
+);
+
+-- Invitations en attente, par e-mail Google
+create table if not exists public.list_invites (
+  list_id uuid not null references public.lists on delete cascade,
+  email text not null,
+  invited_by uuid default auth.uid() references auth.users on delete set null,
+  created_at timestamptz not null default now(),
+  primary key (list_id, email)
+);
+
+-- Lieux
 create table if not exists public.places (
   id uuid primary key default gen_random_uuid(),
+  list_id uuid references public.lists on delete cascade,
   name text not null,
   url text,
   address text,
@@ -13,16 +44,84 @@ create table if not exists public.places (
   added_by text,
   created_at timestamptz not null default now()
 );
-
--- Seules les personnes connectées (vos deux comptes) lisent et modifient.
-alter table public.places enable row level security;
-create policy "connectés : lecture" on public.places for select to authenticated using (true);
-create policy "connectés : ajout" on public.places for insert to authenticated with check (true);
-create policy "connectés : modification" on public.places for update to authenticated using (true);
-create policy "connectés : suppression" on public.places for delete to authenticated using (true);
-
--- Mise à jour en direct quand l'autre ajoute un lieu.
-alter publication supabase_realtime add table public.places;
-
--- Si la table existait déjà (version 1) :
+alter table public.places add column if not exists list_id uuid references public.lists on delete cascade;
 alter table public.places add column if not exists place_id text;
+create index if not exists places_list_idx on public.places (list_id);
+
+-- Fonctions utilitaires (security definer : elles lisent les membres sans boucle de règles)
+create or replace function public.is_member(l uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.list_members where list_id = l and user_id = auth.uid());
+$$;
+
+create or replace function public.add_owner_member() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.list_members (list_id, user_id, email, role)
+  values (new.id, new.owner_id, lower(auth.jwt() ->> 'email'), 'owner')
+  on conflict do nothing;
+  return new;
+end $$;
+drop trigger if exists lists_add_owner on public.lists;
+create trigger lists_add_owner after insert on public.lists for each row execute function public.add_owner_member();
+
+-- À la connexion : transforme les invitations reçues en adhésions. Renvoie le nombre de listes rejointes.
+create or replace function public.accept_invites() returns integer
+language plpgsql security definer set search_path = public as $$
+declare me text := lower(auth.jwt() ->> 'email'); n integer;
+begin
+  if auth.uid() is null or me is null then return 0; end if;
+  insert into public.list_members (list_id, user_id, email)
+    select list_id, auth.uid(), me from public.list_invites where lower(email) = me
+  on conflict do nothing;
+  get diagnostics n = row_count;
+  delete from public.list_invites where lower(email) = me;
+  return n;
+end $$;
+
+-- Règles d'accès : on ne voit et ne modifie que les listes dont on est membre.
+alter table public.lists enable row level security;
+alter table public.list_members enable row level security;
+alter table public.list_invites enable row level security;
+alter table public.places enable row level security;
+
+drop policy if exists "lists: lire" on public.lists;
+drop policy if exists "lists: créer" on public.lists;
+drop policy if exists "lists: renommer" on public.lists;
+drop policy if exists "lists: supprimer" on public.lists;
+create policy "lists: lire" on public.lists for select to authenticated using (public.is_member(id));
+create policy "lists: créer" on public.lists for insert to authenticated with check (owner_id = auth.uid());
+create policy "lists: renommer" on public.lists for update to authenticated using (public.is_member(id));
+create policy "lists: supprimer" on public.lists for delete to authenticated using (owner_id = auth.uid());
+
+drop policy if exists "membres: lire" on public.list_members;
+drop policy if exists "membres: retirer" on public.list_members;
+create policy "membres: lire" on public.list_members for select to authenticated using (public.is_member(list_id));
+create policy "membres: retirer" on public.list_members for delete to authenticated using (
+  user_id = auth.uid() or exists (select 1 from public.lists l where l.id = list_id and l.owner_id = auth.uid())
+);
+
+drop policy if exists "invitations: lire" on public.list_invites;
+drop policy if exists "invitations: créer" on public.list_invites;
+drop policy if exists "invitations: annuler" on public.list_invites;
+create policy "invitations: lire" on public.list_invites for select to authenticated using (public.is_member(list_id));
+create policy "invitations: créer" on public.list_invites for insert to authenticated with check (public.is_member(list_id));
+create policy "invitations: annuler" on public.list_invites for delete to authenticated using (public.is_member(list_id));
+
+drop policy if exists "connectés : lecture" on public.places;
+drop policy if exists "connectés : ajout" on public.places;
+drop policy if exists "connectés : modification" on public.places;
+drop policy if exists "connectés : suppression" on public.places;
+drop policy if exists "lieux: lire" on public.places;
+drop policy if exists "lieux: ajouter" on public.places;
+drop policy if exists "lieux: modifier" on public.places;
+drop policy if exists "lieux: supprimer" on public.places;
+create policy "lieux: lire" on public.places for select to authenticated using (public.is_member(list_id));
+create policy "lieux: ajouter" on public.places for insert to authenticated with check (public.is_member(list_id));
+create policy "lieux: modifier" on public.places for update to authenticated using (public.is_member(list_id)) with check (public.is_member(list_id));
+create policy "lieux: supprimer" on public.places for delete to authenticated using (public.is_member(list_id));
+
+-- Mise à jour en direct quand l'autre personne ajoute un lieu.
+do $$ begin
+  alter publication supabase_realtime add table public.places;
+exception when duplicate_object then null; end $$;
