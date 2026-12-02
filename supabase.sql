@@ -89,7 +89,7 @@ drop policy if exists "lists: lire" on public.lists;
 drop policy if exists "lists: créer" on public.lists;
 drop policy if exists "lists: renommer" on public.lists;
 drop policy if exists "lists: supprimer" on public.lists;
-create policy "lists: lire" on public.lists for select to authenticated using (public.is_member(id));
+create policy "lists: lire" on public.lists for select to authenticated using (owner_id = auth.uid() or public.is_member(id));
 create policy "lists: créer" on public.lists for insert to authenticated with check (owner_id = auth.uid());
 create policy "lists: renommer" on public.lists for update to authenticated using (public.is_member(id));
 create policy "lists: supprimer" on public.lists for delete to authenticated using (owner_id = auth.uid());

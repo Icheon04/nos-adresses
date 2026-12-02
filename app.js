@@ -42,10 +42,11 @@
     async loadLists() {
       try { await sb.rpc('accept_invites'); } catch (e) { /* facultatif */ }
       let { data, error } = await sb.from('lists').select('*').order('created_at');
-      if (error) { toast('Listes indisponibles : ' + error.message); return; }
+      this.listError = null;
+      if (error) { this.listError = error.message; toast('Listes indisponibles : ' + error.message); return; }
       if (!data.length) {
         const r = await sb.from('lists').insert({ name: 'Mes adresses' }).select().single();
-        if (r.error) { toast('Création de la liste impossible : ' + r.error.message); return; }
+        if (r.error) { this.listError = r.error.message; toast('Création de la liste impossible : ' + r.error.message); return; }
         data = [r.data];
       }
       this.lists = data;
@@ -621,7 +622,12 @@
     if (!store.session) { box.append(el('span', 'group-label', 'Compte')); $('form-login').hidden = false; return; }
     $('form-login').hidden = true;
     box.append(el('span', 'group-label', 'Compte'), el('p', '', store.who), btn('Se déconnecter', 'mini', () => sb.auth.signOut()));
-    if (!store.list) return;
+    if (!store.list) {
+      lists.hidden = false;
+      lists.append(el('span', 'group-label', 'Mes listes'), el('p', 'hint err', 'Vos listes n\'ont pas pu être chargées' + (store.listError ? ' : ' + store.listError : '.')),
+        btn('Réessayer', 'mini', async () => { await store.loadLists(); refresh(true); renderAccount(); renderBanner(); }));
+      return;
+    }
 
     // Listes : choisir, créer, renommer
     lists.hidden = false;
