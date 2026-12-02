@@ -1,0 +1,4 @@
+# Réglages des fonctions Supabase (utilisés par la ligne de commande `supabase functions deploy`).
+# « proches » est appelée par le Raccourci iOS sans connexion Google : le lien personnel sert de clé.
+[functions.proches]
+verify_jwt = false
