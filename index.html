@@ -70,10 +70,23 @@
           <button type="button" id="btn-paste" class="mini">Coller</button>
         </div>
         <p id="url-msg" class="hint"></p>
+        <div class="caption-box">
+          <textarea id="f-caption" rows="3" placeholder="Légende du post : collez-la ici pour trouver les lieux"></textarea>
+          <div class="field-row">
+            <button type="button" id="btn-paste-caption" class="mini">Coller la légende</button>
+            <button type="button" id="btn-ai" class="mini strong" hidden>Trouver les lieux</button>
+          </div>
+          <p id="caption-msg" class="hint"></p>
+        </div>
       </div>
 
       <div class="group">
         <label class="group-label" for="f-search">Lieu</label>
+        <div id="ai-box" class="ai-box" hidden>
+          <div id="ai-list" class="ai-list"></div>
+          <button type="button" id="btn-add-many" class="big" hidden>Ajouter</button>
+          <button type="button" id="btn-ai-other" class="link">Chercher un autre lieu</button>
+        </div>
         <div id="place-picked" class="picked" hidden></div>
         <div id="place-search">
           <div class="field-row">
@@ -81,11 +94,6 @@
           </div>
           <div id="suggestions" class="suggestions" role="listbox" aria-label="Lieux trouvés"></div>
           <p id="search-msg" class="hint"></p>
-          <details class="caption-box">
-            <summary>Coller la légende du post pour trouver l'adresse</summary>
-            <textarea id="f-caption" rows="3" placeholder="Légende du post"></textarea>
-            <p id="caption-msg" class="hint"></p>
-          </details>
           <button type="button" id="btn-pick" class="link">Placer le repère à la main</button>
         </div>
         <div id="name-wrap" hidden>
@@ -164,7 +172,8 @@
       <ol class="howto">
         <li>Sous le post, touchez l'avion en papier, puis « Copier le lien ».</li>
         <li>Ici, touchez le bouton +, puis « Coller ».</li>
-        <li>Cherchez le lieu par son nom : l'adresse se remplit toute seule.</li>
+        <li>Ouvrez la légende du post, touchez-la longuement puis « Copier », et ici « Coller la légende » : tous les lieux cités sont retrouvés, il ne reste qu'à cocher ceux à garder.</li>
+        <li>Sinon, cherchez le lieu par son nom : l'adresse se remplit toute seule.</li>
       </ol>
     </div>
     <div class="group">

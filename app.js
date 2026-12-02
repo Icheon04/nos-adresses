@@ -391,9 +391,19 @@
     } catch (e) { toast('Impossible de récupérer ce lieu'); }
   }
 
-  // Légende → adresse
+  // Légende → lieux (IA dans la fonction Supabase « lieux-legende », puis recherche Google Places)
+  let aiResults = [];   // [{name, city, address, query, found?: {...}, error?, checked}]
+  let aiRun = 0;
+  const aiAvailable = () => !!(sb && store.session);
+  function updateAiButton() {
+    const has = $('f-caption').value.trim().length > 0;
+    $('btn-ai').hidden = !aiAvailable() || !has;
+  }
   function onCaption() {
-    const g = guessAddress($('f-caption').value); const msg = $('caption-msg'); msg.textContent = '';
+    updateAiButton();
+    const msg = $('caption-msg'); msg.textContent = ''; msg.classList.remove('err');
+    if (aiAvailable()) return; // l'IA s'en charge avec « Trouver les lieux »
+    const g = guessAddress($('f-caption').value);
     if (!g) return;
     msg.append(`Adresse repérée : « ${g} ». `);
     const b = el('button', '', 'Chercher'); b.type = 'button';
@@ -401,6 +411,150 @@
     msg.append(b);
   }
   $('f-caption').addEventListener('input', () => { clearTimeout(onCaption.t); onCaption.t = setTimeout(onCaption, 300); });
+  $('btn-paste-caption').onclick = async () => {
+    try {
+      const t = (await navigator.clipboard.readText() || '').trim();
+      if (!t) { toast('Le presse-papiers est vide'); return; }
+      const ig = parseInstagram(t);
+      if (ig && t.length < 120) { $('f-url').value = ig.url; checkUrl(); toast('C\'est le lien du post : copiez maintenant la légende'); return; }
+      $('f-caption').value = t; onCaption();
+      if (aiAvailable()) findPlaces();
+    } catch (e) { $('f-caption').focus(); toast('Touchez le champ, puis « Coller »'); }
+  };
+  $('btn-ai').onclick = () => findPlaces();
+
+  async function callAi(caption, url) {
+    const { data, error } = await sb.functions.invoke('lieux-legende', { body: { caption, url } });
+    if (error) {
+      let m = '';
+      try { const j = await error.context.json(); m = j.error || ''; } catch (e) { /* rien */ }
+      if (!m && /Failed to send|fetch/i.test(error.message || '')) m = 'La recherche automatique n\'est pas encore installée, ou le réseau ne répond pas.';
+      throw new Error(m || error.message || 'erreur inconnue');
+    }
+    return data || { places: [] };
+  }
+
+  async function findOnGoogle(it) {
+    const req = { textQuery: it.query || [it.name, it.address, it.city].filter(Boolean).join(', '), fields: PLACE_FIELDS, language: 'fr', maxResultCount: 1 };
+    if (!it.city && map) req.locationBias = map.getCenter();
+    const { places: res } = await G.Place.searchByText(req);
+    const place = res && res[0];
+    if (!place) return null;
+    const loc = place.location;
+    return {
+      lat: loc.lat(), lng: loc.lng(), place_id: place.id, name: place.displayName || it.name, address: place.formattedAddress || '',
+      rating: place.rating || null, ratingCount: place.userRatingCount || null,
+      photo: place.photos && place.photos[0] ? place.photos[0].getURI({ maxWidth: 200, maxHeight: 200 }) : null,
+    };
+  }
+
+  // auto = lancé tout seul depuis le lien (sans légende) : reste discret en cas d'échec.
+  async function findPlaces(auto) {
+    if (!aiAvailable()) return;
+    const caption = $('f-caption').value.trim(); const url = $('f-url').value.trim();
+    if (!caption && !url) { $('f-caption').focus(); return; }
+    const run = ++aiRun; const msg = $('caption-msg'); const btn = $('btn-ai');
+    msg.classList.remove('err'); msg.textContent = caption ? 'Lecture de la légende…' : 'Lecture du post…';
+    btn.disabled = true;
+    try {
+      const out = await callAi(caption, url);
+      if (run !== aiRun) return;
+      if (out.caption && !$('f-caption').value.trim()) { $('f-caption').value = out.caption; updateAiButton(); }
+      if (out.needCaption) { msg.textContent = auto ? 'Copiez la légende du post puis touchez « Coller la légende » pour retrouver les lieux.' : 'Instagram ne laisse pas lire ce post : collez sa légende.'; return; }
+      const items = (out.places || []).map((p) => ({ ...p, checked: true }));
+      if (!items.length) { msg.textContent = 'Aucun lieu trouvé dans la légende. Cherchez-le par son nom ci-dessous.'; return; }
+      if (!G) { msg.textContent = 'La carte n\'est pas chargée : impossible de chercher ces lieux sur Google.'; msg.classList.add('err'); return; }
+      msg.textContent = items.length > 1 ? `${items.length} lieux repérés, recherche sur Google…` : '1 lieu repéré, recherche sur Google…';
+      await Promise.all(items.map(async (it) => {
+        try { it.found = await findOnGoogle(it); } catch (e) { it.found = null; }
+        if (!it.found) it.checked = false;
+        else if (!sameName(it.name, it.found.name)) { it.doubt = true; it.checked = false; }
+      }));
+      if (run !== aiRun) return;
+      aiResults = items;
+      const ok = items.filter((i) => i.found).length;
+      msg.textContent = ok === items.length ? '' : `${items.length - ok} lieu${items.length - ok > 1 ? 'x' : ''} introuvable${items.length - ok > 1 ? 's' : ''} sur Google.`;
+      clearDraft(); showPicked(); renderAi();
+    } catch (e) {
+      if (run !== aiRun) return;
+      if (auto) { msg.textContent = 'Collez la légende du post pour retrouver les lieux automatiquement.'; return; }
+      msg.textContent = 'Recherche automatique impossible : ' + (e.message || e); msg.classList.add('err');
+    } finally { if (run === aiRun) btn.disabled = false; }
+  }
+
+  // Google renvoie toujours un résultat : on décoche ceux dont le nom ne ressemble pas à celui de la légende.
+  const norm = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  function sameName(a, b) {
+    const A = norm(a); const B = norm(b);
+    if (!A || !B) return false;
+    if (A.includes(B) || B.includes(A)) return true;
+    const stop = new Set(['le', 'la', 'les', 'de', 'du', 'des', 'cafe', 'restaurant', 'bar', 'the', 'and', 'et', 'paris']);
+    const wa = A.split(' ').filter((w) => w.length > 2 && !stop.has(w));
+    return wa.some((w) => B.split(' ').includes(w));
+  }
+  const aiChecked = () => aiResults.filter((i) => i.found && i.checked);
+  function renderAi() {
+    const box = $('ai-box'); const list = $('ai-list'); list.textContent = '';
+    if (!aiResults.length) { box.hidden = true; $('place-search').hidden = !!draft; return; }
+    box.hidden = false; $('place-search').hidden = true; $('place-picked').hidden = true; $('name-wrap').hidden = true;
+    aiResults.forEach((it) => {
+      const row = el('label', 'ai-row' + (it.found ? '' : ' off'));
+      const cb = el('input'); cb.type = 'checkbox'; cb.checked = it.checked; cb.disabled = !it.found;
+      cb.onchange = () => { it.checked = cb.checked; updateAddMany(); };
+      const ph = el('div', 'ph');
+      if (it.found && it.found.photo) ph.style.backgroundImage = `url("${it.found.photo.replace(/"/g, '')}")`; else ph.innerHTML = svgPin;
+      const body = el('div', 'body');
+      body.append(el('div', 't', it.found ? it.found.name : it.name));
+      if (it.found) {
+        body.append(el('div', 's', it.found.address));
+        if (it.doubt) body.append(el('div', 's err', `À vérifier : la légende dit « ${it.name} »`));
+      }
+      else {
+        const s = el('div', 's err', 'Introuvable sur Google. ');
+        const b = el('button', 'link', 'Chercher à la main'); b.type = 'button';
+        b.onclick = (e) => { e.preventDefault(); aiResults = []; renderAi(); $('f-search').value = [it.name, it.city].filter(Boolean).join(' '); searchPlaces(); };
+        s.append(b); body.append(s);
+      }
+      row.append(cb, ph, body); list.append(row);
+    });
+    updateAddMany();
+  }
+  function updateAddMany() {
+    const n = aiChecked().length; const b = $('btn-add-many');
+    b.hidden = n === 0; b.textContent = n > 1 ? `Ajouter ces ${n} lieux` : 'Ajouter ce lieu';
+    $('btn-save').textContent = n > 1 ? `Ajouter (${n})` : 'Enregistrer';
+  }
+  function resetAi() { aiRun++; aiResults = []; renderAi(); updateAddMany(); $('btn-ai').disabled = false; }
+  $('btn-ai-other').onclick = () => { resetAi(); showPicked(); $('f-search').focus(); };
+  $('btn-add-many').onclick = () => saveMany();
+
+  async function saveMany() {
+    const chosen = aiChecked(); if (!chosen.length) return;
+    const msg = $('save-msg'); msg.classList.remove('err'); msg.textContent = '';
+    const common = {
+      url: $('f-url').value.trim() || null, collection: selectedColl || null,
+      note: $('f-note').value.trim() || null, visited: $('f-visited').checked,
+    };
+    const known = new Set(places.map((p) => p.place_id).filter(Boolean));
+    const btns = [$('btn-save'), $('btn-add-many')]; btns.forEach((b) => { b.disabled = true; });
+    let n = 0; let skipped = 0; const added = [];
+    try {
+      for (const it of chosen) {
+        const f = it.found;
+        if (known.has(f.place_id)) { skipped++; continue; }
+        const p = { ...common, id: uid(), name: f.name, address: f.address || null, lat: f.lat, lng: f.lng, place_id: f.place_id, created_at: new Date().toISOString() };
+        await store.save(p); known.add(f.place_id); added.push(p); n++;
+      }
+      closeSheet('sheet-add');
+      await refresh();
+      if (map && added.length === 1) { map.panTo({ lat: added[0].lat, lng: added[0].lng }); if (map.getZoom() < 14) map.setZoom(15); }
+      else if (map && added.length > 1) { const bd = new G.LatLngBounds(); added.forEach((p) => bd.extend({ lat: p.lat, lng: p.lng })); map.fitBounds(bd, 80); }
+      toast((n > 1 ? `${n} lieux ajoutés` : n === 1 ? 'Ajouté à la carte' : 'Rien de nouveau') + (skipped ? ` (${skipped} déjà dans la liste)` : ''));
+    } catch (err) {
+      msg.textContent = `Échec après ${n} lieu${n > 1 ? 'x' : ''} : ` + (err.message || err); msg.classList.add('err');
+      if (n) refresh();
+    } finally { btns.forEach((b) => { b.disabled = false; }); }
+  }
 
   // Placement manuel
   function startPick() {
@@ -422,7 +576,11 @@
     const v = $('f-url').value.trim(); const msg = $('url-msg'); msg.classList.remove('err');
     if (!v) { msg.textContent = ''; return; }
     const ig = parseInstagram(v);
-    if (ig) { $('f-url').value = ig.url; msg.textContent = ig.kind === 'reel' ? 'Réel reconnu ✓' : 'Post reconnu ✓'; }
+    if (ig) {
+      const changed = $('f-url').value !== ig.url || checkUrl.last !== ig.url;
+      $('f-url').value = ig.url; checkUrl.last = ig.url; msg.textContent = ig.kind === 'reel' ? 'Réel reconnu ✓' : 'Post reconnu ✓';
+      if (changed && !$('f-id').value && !draft && !aiResults.length && aiAvailable() && !$('f-caption').value.trim()) findPlaces(true);
+    }
     else { msg.textContent = 'Ce lien ne ressemble pas à un post Instagram, il sera gardé tel quel.'; msg.classList.add('err'); }
   }
   $('f-url').addEventListener('change', checkUrl);
@@ -433,7 +591,7 @@
       if (!t) { toast('Le presse-papiers est vide'); return; }
       const ig = parseInstagram(t);
       if (ig || t.length < 60) { $('f-url').value = ig ? ig.url : t; checkUrl(); }
-      else { const d = document.querySelector('.caption-box'); d.open = true; $('f-caption').value = t; onCaption(); toast('Texte collé dans la légende'); }
+      else { $('f-caption').value = t; onCaption(); toast('Texte collé dans la légende'); if (aiAvailable()) findPlaces(); }
     } catch (e) { $('f-url').focus(); toast('Touchez le champ, puis « Coller »'); }
   };
 
@@ -470,7 +628,7 @@
     $('f-name').value = f.name || '';
     $('f-address').value = f.address || '';
     $('f-search').value = ''; $('suggestions').textContent = '';
-    $('f-caption').value = f.caption || ''; document.querySelector('.caption-box').open = !!f.caption;
+    $('f-caption').value = f.caption || ''; checkUrl.last = null; aiRun++; aiResults = []; $('ai-box').hidden = true; $('btn-ai').disabled = false;
     $('f-note').value = f.note || '';
     $('f-visited').checked = !!f.visited;
     ['url-msg', 'search-msg', 'caption-msg', 'save-msg'].forEach((id) => { $(id).textContent = ''; $(id).classList.remove('err'); });
@@ -479,13 +637,15 @@
     clearDraft(); sessionToken = null;
     if (hasPos(f)) setDraft({ lat: f.lat, lng: f.lng, place_id: f.place_id || null, name: f.name, address: f.address });
     showPicked(); renderCollPicker(); checkUrl();
-    if (f.caption) onCaption();
+    onCaption(); updateAddMany();
     openSheet('sheet-add');
+    if (f.caption && !f.id && aiAvailable()) findPlaces();
   }
 
   $('form-add').addEventListener('submit', async (e) => {
     e.preventDefault();
     const msg = $('save-msg'); msg.classList.remove('err');
+    if (aiChecked().length) { saveMany(); return; }
     const name = ($('f-name').value || (draft && draft.name) || $('f-search').value).trim();
     if (!name) { msg.textContent = 'Choisissez un lieu, ou placez le repère à la main.'; msg.classList.add('err'); $('f-search').focus(); return; }
     const id = $('f-id').value || uid();
