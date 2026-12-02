@@ -2,7 +2,9 @@
 
 Carte partagée des lieux repérés sur Instagram, pour deux iPhone. Application web installable (PWA) : pas d'App Store.
 
-## Ce que fait la v1
+## Ce que fait l'app
+La liste complète des fonctionnalités, version par version, est dans [CHANGELOG.md](CHANGELOG.md).
+
 - Ajouter un lieu à partir du lien d'un post ou d'un réel Instagram (bouton « Coller »).
 - Coller la légende du post : l'app y repère une adresse (ligne avec 📍, « 12 rue … », code postal + ville).
 - Chercher le lieu par son nom (Google Places) : adresse, note, photo et horaires se remplissent seuls. Ou placer le repère à la main sur la carte.

@@ -1,0 +1,45 @@
+# Historique des versions
+
+Toutes les fonctionnalités de Let's Eat, version par version. La plus récente est en haut.
+
+## 1.0.0 (03/12/2026)
+
+Première version complète, telle qu'elle tourne sur https://letseat.satria.fr.
+
+### L'application
+- Application web installable sur iPhone (« Sur l'écran d'accueil » depuis Safari), sans App Store, avec une icône et un écran plein.
+- Interface façon iPhone, en mode clair et sombre.
+- Adresse propre : letseat.satria.fr (hébergée sur GitHub Pages, en HTTPS).
+- Guide d'utilisation affiché à la première ouverture, puis toujours disponible dans Réglages, rubrique « Aide ».
+- Numéro de version affiché en bas des Réglages.
+
+### Carte et lieux
+- Carte Google Maps en plein écran, avec un repère coloré par collection.
+- Recherche d'un lieu par son nom (Google Places) : adresse, note Google, horaires et photo se remplissent tout seuls. On peut aussi placer le repère à la main.
+- Fiche de chaque lieu : photo, adresse, horaires, post Instagram intégré, note perso, bouton Itinéraire, lien Google Maps, modification et suppression.
+- Collections (Restaurants, Bars…) avec filtres, recherche dans ses adresses et vue en liste.
+- Case « Déjà testé » pour séparer les lieux faits de ceux à essayer.
+- Position actuelle : point bleu suivi en continu, avec cercle de précision.
+- Sauvegarde : copier toutes les adresses et les réimporter.
+
+### Comptes et partage
+- Connexion avec son compte Google (via Supabase), données sauvegardées en ligne.
+- Chaque personne a sa liste « Mes adresses » et peut en créer d'autres.
+- Partage d'une liste par e-mail Google : l'invité la rejoint à sa prochaine connexion. Les changements s'affichent en direct chez tout le monde.
+
+### Ajouter un post Instagram avec l'IA
+- Coller le lien d'un post ou d'un réel Instagram, puis sa légende : l'IA trouve tous les lieux cités, pas seulement le premier.
+- Chaque lieu trouvé reçoit un niveau de confiance (Sûr, Probable, Incertain), avec d'autres propositions Google si besoin. On coche ceux à garder.
+- Capture d'écran du post : l'IA lit le lieu tagué, le compte et l'enseigne.
+- Quand la légende ne donne pas d'adresse claire, l'IA enquête sur le web (compte, marque, site) pour retrouver le lieu.
+- Un lieu déjà enregistré est signalé pour éviter les doublons.
+- Bandeau de chargement qui dit ce que l'IA est en train de faire.
+
+### Raccourci iOS « Let's Eat »
+- Depuis Instagram, bouton Partager puis « Let's Eat » : le post est envoyé à l'app sans l'ouvrir.
+- File d'attente jusqu'à 200 posts par personne, sans expiration, doublons fusionnés.
+- À l'ouverture, l'app affiche « N posts envoyés depuis Instagram » et les traite un par un, IA déjà lancée.
+
+### Alertes de proximité
+- Bandeau dans l'app quand une adresse pas encore testée est à quelques minutes à pied (5, 10, 15 ou 20 min, au choix).
+- App fermée : un Raccourci iOS envoie une notification, au plus une fois toutes les 12 heures par lieu.
