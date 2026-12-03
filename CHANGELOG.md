@@ -2,6 +2,19 @@
 
 Toutes les fonctionnalités de Let's Eat, version par version. La plus récente est en haut.
 
+## 1.5.0 (03/12/2026)
+
+### Catégories entièrement personnalisables, propres à chaque liste
+- Chaque liste a sa propre rubrique « Catégories », partagée avec les personnes de la liste. On l'ouvre avec la pastille « ✎ Modifier » au bout des filtres, « ✎ Gérer » dans le formulaire d'un lieu, ou Réglages > Catégories.
+- Pour chaque catégorie : changer le nom, l'icône de la pastille (un emoji, deux lettres ou une image de la photothèque) et la couleur. Un aperçu montre la pastille avant d'enregistrer.
+- Supprimer une catégorie (avec confirmation) : ses lieux restent sur la carte, sans catégorie.
+- Fusionner deux catégories : il suffit de renommer l'une avec le nom de l'autre.
+- Changer l'ordre avec les flèches : c'est l'ordre des filtres sur la carte.
+- Le nombre de lieux s'affiche à côté de chaque catégorie.
+- Classement automatique : chaque catégorie peut être reliée à un type de lieu Google (restaurant, dessert, bar…). À l'ajout, l'app choisit seulement parmi les catégories de la liste, jamais une catégorie qui n'existe pas.
+- Les catégories actuelles sont reprises automatiquement à la première ouverture, avec leur emoji et leur couleur.
+- Choisir « aucune catégorie » à la main pour un lieu est respecté : le classement automatique n'y touche plus.
+
 ## 1.4.0 (03/12/2026)
 
 - Correctif : changer la catégorie d'un lieu s'enregistre maintenant à coup sûr. Avant, si la base n'avait pas encore la colonne « category » (ou après une petite erreur réseau), le changement était ignoré sans prévenir. L'app range maintenant la catégorie dans l'ancienne colonne des collections tant que la nouvelle n'existe pas.

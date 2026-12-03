@@ -120,8 +120,10 @@
         const all = readLocal(); all.forEach((x) => { if (ids.includes(x.id)) x.category = category; }); writeLocal(all);
         return;
       }
-      const { error } = await sb.from('places').update(this.noCategory ? { collection: category } : { category }).in('id', ids);
-      if (error) throw error;
+      for (let i = 0; i < ids.length; i += 100) {
+        const { error } = await sb.from('places').update(this.noCategory ? { collection: category } : { category }).in('id', ids.slice(i, i + 100));
+        if (error) throw error;
+      }
     },
     async setCategory(id, category) {
       if (this.mode === 'local') {
@@ -137,9 +139,39 @@
       const { error } = await sb.from('places').delete().eq('id', id);
       if (error) throw error;
     },
-    subscribe(cb) {
+    // Catégories de la liste (table list_categories). Sans cette table : gardées sur ce téléphone.
+    catKey() { return 'nos-adresses.cats.v1.' + (this.mode === 'local' ? 'local' : this.listId); },
+    readCatsLocal() { try { return JSON.parse(localStorage.getItem(this.catKey()) || '[]'); } catch (e) { return []; } },
+    writeCatsLocal(a) { try { localStorage.setItem(this.catKey(), JSON.stringify(a)); } catch (e) { /* rien */ } },
+    async cats_() {
+      if (this.mode === 'local' || this.noCatTable) return this.readCatsLocal().sort((a, b) => a.position - b.position);
+      if (!this.session || !this.listId) return [];
+      const { data, error } = await sb.from('list_categories').select('*').eq('list_id', this.listId).order('position');
+      if (error) {
+        if (/list_categories|relation|schema cache|does not exist/i.test(error.message || '')) { this.noCatTable = true; return this.cats_(); }
+        throw error;
+      }
+      return data;
+    },
+    async catSave(c) {
+      if (this.mode === 'local' || this.noCatTable) {
+        const all = this.readCatsLocal(); const i = all.findIndex((x) => x.id === c.id);
+        if (i >= 0) all[i] = c; else all.push(c);
+        this.writeCatsLocal(all); return c;
+      }
+      const { data, error } = await sb.from('list_categories').upsert({ ...c, list_id: this.listId }).select().single();
+      if (error) throw error;
+      return data;
+    },
+    async catRemove(id) {
+      if (this.mode === 'local' || this.noCatTable) { this.writeCatsLocal(this.readCatsLocal().filter((x) => x.id !== id)); return; }
+      const { error } = await sb.from('list_categories').delete().eq('id', id);
+      if (error) throw error;
+    },
+    subscribe(cb, cbCats) {
       if (!sb) return;
       sb.channel('places-live').on('postgres_changes', { event: '*', schema: 'public', table: 'places' }, cb).subscribe();
+      sb.channel('cats-live').on('postgres_changes', { event: '*', schema: 'public', table: 'list_categories' }, cbCats).subscribe();
     },
   };
 
@@ -157,31 +189,53 @@
   let catFilter = null;     // catégorie filtrée sur la carte ('none' = sans catégorie)
   let selectedCat = null;   // catégorie choisie dans le formulaire
   let catTouched = false;   // choisie à la main : ne plus la remplacer automatiquement
+  const CAT = window.LE_CATEGORIES;
 
   const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(16) + Math.random().toString(16).slice(2));
   const hasPos = (p) => typeof p.lat === 'number' && typeof p.lng === 'number';
-  const CAT = window.LE_CATEGORIES;
-  // Nom de la catégorie enregistrée, sinon devinée d'après l'ancienne collection ou le nom du lieu.
-  const catOf = (p) => CAT.name(p.category) || CAT.name(p.collection) || mapCat(CAT.guess(p));
-  const catLabel = (n) => (n ? CAT.info(n).label : 'Sans catégorie');
-  const catEmoji = (n) => CAT.info(n).emoji;
-  const catColor = (n) => CAT.info(n).color;
+  // ----- Catégories de la liste : { id, name, icon_kind: emoji|letters|image, icon, color, base, position } -----
+  let cats = [];
   const sameCat = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
-  // Catégories de base renommées (« Desserts » → « Sucré ») : les lieux classés ensuite suivent le nouveau nom.
-  const ALIAS_KEY = 'nos-adresses.catAlias.v1';
-  let catAlias = {}; try { catAlias = JSON.parse(localStorage.getItem(ALIAS_KEY) || '{}') || {}; } catch (e) { /* rien */ }
-  const mapCat = (n) => (n && catAlias[n.toLowerCase()]) || n;
-  // Catégories créées sans lieu pour l'instant (gardées sur ce téléphone jusqu'au premier lieu).
-  const EXTRA_KEY = 'nos-adresses.catExtra.v1';
-  let catExtra = []; try { catExtra = JSON.parse(localStorage.getItem(EXTRA_KEY) || '[]') || []; } catch (e) { /* rien */ }
-  const saveExtra = () => { try { localStorage.setItem(EXTRA_KEY, JSON.stringify(catExtra)); } catch (e) { /* rien */ } };
-  // Catégories utilisées dans la liste, dans l'ordre de base puis par ordre alphabétique.
-  function categories(withExtra) {
-    const seen = new Map();
-    for (const p of places) { const c = catOf(p); if (c && !seen.has(c.toLowerCase())) seen.set(c.toLowerCase(), c); }
-    if (withExtra) for (const c of catExtra) if (!seen.has(c.toLowerCase())) seen.set(c.toLowerCase(), c);
-    return [...seen.values()].sort((a, b) => (CAT.order(a) - CAT.order(b)) || a.localeCompare(b, 'fr'));
+  const plain = (n) => CAT.info(CAT.name(n)).text; // « 🧁 Sucré » → « Sucré », « dessert » → « Desserts »
+  const findCat = (n) => (n ? cats.find((c) => sameCat(c.name, n) || sameCat(c.name, plain(n))) || null : null);
+  // Catégorie de la liste qui correspond à un type de base (restaurant, dessert…), ou rien.
+  const autoCat = (base) => { const c = base && cats.find((x) => x.base === base); return c ? c.name : null; };
+  // Valeur enregistrée sur le lieu : undefined = jamais classé, null = « sans catégorie » choisi.
+  function rawCat(p) {
+    if (p.category != null) return p.category === '' ? null : p.category;
+    if (p.collection != null) return p.collection === '' ? null : p.collection;
+    return undefined;
   }
+  function catOf(p) {
+    const r = rawCat(p);
+    if (r === null) return null;
+    if (r === undefined) return autoCat(CAT.guessId(p));
+    const c = findCat(r); return c ? c.name : CAT.name(r);
+  }
+  function catInfo(n) {
+    const c = findCat(n);
+    if (c) return { kind: c.icon_kind || 'emoji', icon: c.icon || '', color: c.color || CAT.info(c.name).color };
+    if (!n) return { kind: 'letters', icon: '', color: '#8e8e93' };
+    const i = CAT.info(n); return { kind: i.emoji ? 'emoji' : 'letters', icon: i.emoji || i.text.slice(0, 2), color: i.color };
+  }
+  // Pastille d'une catégorie (repère, liste, filtres) : emoji, 2 lettres ou image sur fond de couleur.
+  function paintBadge(e, n, fallback) {
+    const i = catInfo(n);
+    e.style.background = i.color; e.style.backgroundImage = ''; e.classList.remove('img', 'emo', 'two');
+    if (i.kind === 'image' && i.icon) { e.style.backgroundImage = `url("${i.icon.replace(/"/g, '')}")`; e.classList.add('img'); e.textContent = ''; return e; }
+    const t = (i.icon || fallback || initial(n)).trim();
+    e.textContent = i.kind === 'letters' ? t.slice(0, 2).toUpperCase() : t;
+    e.classList.add(i.kind === 'letters' ? (e.textContent.length > 1 ? 'two' : 'one') : 'emo');
+    return e;
+  }
+  const badge = (n, cls, fallback) => paintBadge(el('span', cls || 'cbadge'), n, fallback);
+  // Catégories de la liste dans leur ordre, plus celles encore portées par des lieux mais absentes de la liste.
+  function categories() {
+    const out = cats.map((c) => c.name);
+    for (const p of places) { const c = catOf(p); if (c && !out.some((n) => sameCat(n, c))) out.push(c); }
+    return out;
+  }
+  const countOf = (n) => places.filter((p) => sameCat(catOf(p), n)).length;
   const HIDE_KEY = 'nos-adresses.hideVisited.v1';
   let hideVisited = false; try { hideVisited = localStorage.getItem(HIDE_KEY) === '1'; } catch (e) { /* rien */ }
   const initial = (s) => (s || '?').trim().charAt(0).toUpperCase() || '?';
@@ -231,6 +285,11 @@
     if (visited) { const o = el('span', 'ok'); o.innerHTML = svgCheck; d.append(o); }
     return d;
   }
+  function pinFor(p) {
+    const d = paintBadge(el('div', 'pin'), catOf(p), initial(p.name));
+    if (p.visited) { const o = el('span', 'ok'); o.innerHTML = svgCheck; d.append(o); }
+    return d;
+  }
 
   // ---------- Rendu ----------
   function visible() {
@@ -249,7 +308,7 @@
       shown.add(p.id);
       let m = markers.get(p.id);
       if (m) m.map = null;
-      m = new G.AdvancedMarkerElement({ map, position: { lat: p.lat, lng: p.lng }, title: p.name, content: pinEl(catColor(catOf(p)), catEmoji(catOf(p)) || initial(p.name), p.visited, catOf(p) ? 'emo' : '') });
+      m = new G.AdvancedMarkerElement({ map, position: { lat: p.lat, lng: p.lng }, title: p.name, content: pinFor(p) });
       m.addListener('click', () => openDetail(p));
       markers.set(p.id, m);
       bounds.extend({ lat: p.lat, lng: p.lng }); n++;
@@ -264,7 +323,7 @@
   // Filtre par catégorie (Restaurants, Desserts, Activités…) et bouton pour cacher les lieux déjà testés.
   function renderCatFilters() {
     const nav = $('cat-filters'); nav.textContent = '';
-    const names = categories(); const none = places.some((p) => !catOf(p));
+    const names = categories().filter((n) => countOf(n) > 0); const none = places.some((p) => !catOf(p));
     if (catFilter && (catFilter === 'none' ? !none : !names.some((n) => sameCat(n, catFilter)))) catFilter = null;
     const anyVisited = places.some((p) => p.visited);
     if (anyVisited || hideVisited) {
@@ -283,13 +342,14 @@
     const mk = (label, value) => {
       const b = el('button', 'chip'); b.type = 'button';
       b.setAttribute('aria-pressed', String(catFilter === value || sameCat(catFilter, value)));
+      if (value && value !== 'none') b.append(badge(value, 'cbadge'));
       b.append(label);
       b.onclick = () => { catFilter = catFilter === value ? null : value; renderAll(true); };
       nav.append(b);
     };
     if (many) {
       mk('Tout', null);
-      names.forEach((n) => mk(catLabel(n), n));
+      names.forEach((n) => mk(n, n));
       if (none) mk('Sans catégorie', 'none');
     }
     if (!places.length) return;
@@ -308,7 +368,7 @@
     for (const p of items) {
       const b = el('button', 'row'); b.type = 'button';
       const c = catOf(p);
-      const dot = el('span', 'dot' + (c ? ' emo' : ''), catEmoji(c) || initial(p.name)); dot.style.background = catColor(c);
+      const dot = badge(c, 'dot', initial(p.name));
       const body = el('span', 'body');
       body.append(el('div', 't', p.name + (p.visited ? ' ✓' : '')), el('div', 's', [c, p.address].filter(Boolean).join(' · ') || ' '));
       if (!hasPos(p)) body.append(el('div', 'warn', 'Pas encore sur la carte'));
@@ -326,7 +386,7 @@
   }
 
   async function refresh(fit) {
-    try { places = await store.list_(); renderAll(fit); backfillCategories(); }
+    try { places = await store.list_(); await loadCats(); renderAll(fit); backfillCategories(); }
     catch (e) { toast('Chargement impossible : ' + (e.message || e)); }
     renderBanner();
   }
@@ -337,7 +397,8 @@
   async function backfillCategories() {
     if (backfillCategories.busy || !store.ready) return;
     // Lieux sans catégorie (ni ancienne collection, qui vaut catégorie) : classés une fois.
-    const todo = places.filter((p) => !p.category && !p.collection && !catTried.has(p.id)).slice(0, 60);
+    if (!cats.length) return;
+    const todo = places.filter((p) => rawCat(p) === undefined && !catTried.has(p.id)).slice(0, 60);
     if (!todo.length) return;
     backfillCategories.busy = true; let changed = 0;
     try {
@@ -349,10 +410,10 @@
           try {
             const pl = new G.Place({ id: p.place_id });
             await pl.fetchFields({ fields: ['primaryType', 'types'] });
-            c = mapCat(CAT.classify(pl.primaryType, pl.types, p));
+            c = autoCat(CAT.classifyId(pl.primaryType, pl.types, p));
           } catch (e) { /* lieu Google introuvable : on devine */ }
         }
-        c = c || mapCat(CAT.guess(p));
+        c = c || autoCat(CAT.guessId(p));
         if (!c) continue;
         await store.setCategory(p.id, c);
         p.category = c; changed++;
@@ -499,7 +560,7 @@
         lat: loc.lat(), lng: loc.lng(), place_id: place.id, name: place.displayName, address: place.formattedAddress,
         rating: place.rating || null, ratingCount: place.userRatingCount || null,
         photo: place.photos && place.photos[0] ? place.photos[0].getURI({ maxWidth: 300, maxHeight: 300 }) : null,
-        category: mapCat(CAT.classify(place.primaryType, place.types, { name: place.displayName })),
+        category: autoCat(CAT.classifyId(place.primaryType, place.types, { name: place.displayName })),
       });
       if (!catTouched && draft.category) { selectedCat = draft.category; renderCatPicker(); }
       $('suggestions').textContent = '';
@@ -599,7 +660,7 @@
       lat: loc.lat(), lng: loc.lng(), place_id: place.id, name: place.displayName || fallbackName, address: place.formattedAddress || '',
       rating: place.rating || null, ratingCount: place.userRatingCount || null,
       photo: place.photos && place.photos[0] ? place.photos[0].getURI({ maxWidth: 200, maxHeight: 200 }) : null,
-      category: mapCat(CAT.classify(place.primaryType, place.types, { name: place.displayName || fallbackName })),
+      category: autoCat(CAT.classifyId(place.primaryType, place.types, { name: place.displayName || fallbackName })),
     };
   }
   // Cherche un lieu sur Google (3 propositions) et garde en premier celle dont le nom ressemble le plus.
@@ -769,7 +830,7 @@
       for (const it of chosen) {
         const f = it.found;
         if (known.has(f.place_id)) { skipped++; continue; }
-        const category = (catTouched && selectedCat) || f.category || mapCat(CAT.guess({ name: f.name })) || null;
+        const category = (catTouched ? selectedCat : null) || f.category || autoCat(CAT.guessId({ name: f.name })) || null;
         const p = { ...common, id: uid(), name: f.name, address: f.address || null, lat: f.lat, lng: f.lng, place_id: f.place_id, category, created_at: new Date().toISOString() };
         await store.save(p); known.add(f.place_id); added.push(p); n++;
       }
@@ -824,100 +885,259 @@
     } catch (e) { $('f-url').focus(); toast('Touchez le champ, puis « Coller »'); }
   };
 
-  // Catégorie
-  // Comme pour le nom d'un lieu : on choisit, on crée (« + Nouvelle ») ou on renomme (« Renommer »).
-  let catEdit = null; // null | 'new' | 'rename'
+  // ---------- Catégories ----------
+  // Charge les catégories de la liste. La première fois, elles sont créées à partir de celles
+  // déjà portées par les lieux (ou des catégories de base si la liste est vide).
+  async function loadCats() {
+    try { cats = await store.cats_(); } catch (e) { cats = []; return; }
+    if (cats.length || !store.ready) return;
+    const key = store.catKey(); loadCats.seeded = loadCats.seeded || new Set();
+    if (loadCats.seeded.has(key)) return; loadCats.seeded.add(key);
+    const used = [];
+    for (const p of places) {
+      const r = rawCat(p); const n = r === undefined ? null : r && CAT.name(r);
+      if (n && !used.some((u) => sameCat(plain(u), plain(n)))) used.push(n);
+    }
+    const created = [];
+    // Catégories réglées sur ce téléphone avant l'ajout de la table : envoyées telles quelles.
+    const local = store.mode === 'shared' && !store.noCatTable ? store.readCatsLocal() : [];
+    if (local.length) {
+      for (const c of local) { try { created.push(await store.catSave(c)); } catch (e) { /* rien */ } }
+      try { cats = await store.cats_(); } catch (e) { cats = created; }
+      return;
+    }
+    const names = used.length ? used : CAT.defaults.filter((d) => d !== 'Autres');
+    for (const [i, n] of names.entries()) {
+      const inf = CAT.info(n);
+      const c = { id: uid(), name: inf.text, icon_kind: inf.emoji ? 'emoji' : 'letters', icon: inf.emoji || inf.text.slice(0, 2), color: inf.color, base: CAT.baseOf(n), position: i };
+      try { created.push(await store.catSave(c)); } catch (e) { /* déjà créée par l'autre téléphone */ }
+    }
+    // Noms avec emoji intégré (« 🧁 Sucré », v1.3) : l'emoji passe dans l'icône, le lieu garde le nom seul.
+    for (const n of used) {
+      if (plain(n) === n) continue;
+      const ids = places.filter((p) => { const r = rawCat(p); return r && CAT.name(r) === n; }).map((p) => p.id);
+      try { await store.renameCategory(ids, plain(n)); places.forEach((p) => { if (ids.includes(p.id)) { if (store.noCategory) p.collection = plain(n); else p.category = plain(n); } }); } catch (e) { /* rien */ }
+    }
+    try { cats = await store.cats_(); } catch (e) { cats = created; }
+  }
+  function nextPos() { return cats.reduce((m, c) => Math.max(m, c.position || 0), -1) + 1; }
+  async function createCat(name) {
+    const n = name.trim().replace(/\s+/g, ' ').slice(0, 40);
+    const ex = findCat(n); if (ex) return ex;
+    const inf = CAT.info(n);
+    const c = await store.catSave({ id: uid(), name: inf.text, icon_kind: inf.emoji ? 'emoji' : 'letters', icon: inf.emoji || inf.text.slice(0, 2), color: inf.color, base: CAT.baseOf(n), position: nextPos() });
+    cats.push(c); return c;
+  }
+  // Change la catégorie de tous les lieux qui portent « from » (to = '' : plus de catégorie).
+  async function moveCatPlaces(from, to) {
+    const ids = places.filter((p) => sameCat(catOf(p), from)).map((p) => p.id);
+    await store.renameCategory(ids, to);
+    places.forEach((p) => { if (ids.includes(p.id)) { if (store.noCategory) p.collection = to; else p.category = to; } });
+    return ids.length;
+  }
+  function afterCatsChange() {
+    if (catFilter && catFilter !== 'none' && !categories().some((n) => sameCat(n, catFilter))) catFilter = null;
+    renderAll(false);
+    if (!$('sheet-add').hidden) renderCatPicker();
+    if (!$('sheet-cats').hidden) renderCatManage();
+  }
+
+  // Formulaire : on choisit une catégorie, on en crée une (« + Nouvelle »), « ✎ Gérer » ouvre la rubrique.
+  let catEdit = null; // null | 'new'
   function renderCatPicker() {
     const box = $('cat-picker'); box.textContent = '';
-    const used = categories(true);
-    const all = used.length ? [...used] : [...CAT.defaults];
+    const all = categories();
     if (selectedCat && !all.some((n) => sameCat(n, selectedCat))) all.push(selectedCat);
     for (const n of all) {
-      const b = el('button', 'chip', catLabel(n)); b.type = 'button';
+      const b = el('button', 'chip'); b.type = 'button';
+      b.append(badge(n, 'cbadge'), n);
       b.setAttribute('aria-pressed', String(sameCat(selectedCat, n)));
       b.onclick = () => { selectedCat = sameCat(selectedCat, n) ? null : n; catTouched = true; closeCatEdit(); renderCatPicker(); };
       box.append(b);
     }
     const add = el('button', 'chip', '+ Nouvelle'); add.type = 'button';
-    add.onclick = () => openCatEdit('new');
+    add.onclick = () => { catEdit = 'new'; const inp = $('f-cat-name'); inp.placeholder = 'Nom de la nouvelle catégorie'; inp.value = ''; inp.hidden = false; inp.focus(); };
     box.append(add);
-    const ren = el('button', 'chip edit-cats', '✎ Renommer'); ren.type = 'button';
-    ren.onclick = () => { if (selectedCat) openCatEdit('rename'); else toast('Touchez d\'abord la catégorie à renommer'); };
-    box.append(ren);
-  }
-  function openCatEdit(mode) {
-    catEdit = mode; const inp = $('f-cat-name');
-    inp.placeholder = mode === 'rename' ? `Nouveau nom pour « ${selectedCat} »` : 'Nom de la catégorie (un emoji au début si vous voulez)';
-    inp.value = mode === 'rename' ? selectedCat : '';
-    inp.hidden = false; inp.focus();
+    const ed = el('button', 'chip edit-cats', '✎ Gérer'); ed.type = 'button';
+    ed.onclick = () => openSheet('sheet-cats');
+    box.append(ed);
   }
   function closeCatEdit() { catEdit = null; $('f-cat-name').hidden = true; }
   async function applyCatEdit() {
-    const v = $('f-cat-name').value.trim().replace(/\s+/g, ' ').slice(0, 40); const mode = catEdit;
-    if (!mode) return;
+    const v = $('f-cat-name').value.trim(); const mode = catEdit;
     closeCatEdit();
-    if (!v) { renderCatPicker(); return; }
-    if (mode === 'new') { selectedCat = categories().find((n) => sameCat(n, v)) || v; catTouched = true; renderCatPicker(); return; }
-    const old = selectedCat; if (!old || old === v) { renderCatPicker(); return; }
-    if (await renameCat(old, v)) { selectedCat = v; catTouched = true; }
+    if (!mode || !v) { renderCatPicker(); return; }
+    try { const c = await createCat(v); selectedCat = c.name; catTouched = true; afterCatsChange(); }
+    catch (e) { toast('Création impossible : ' + (e.message || e)); }
     renderCatPicker();
   }
-  // Renomme une catégorie sur tous ses lieux (vers un nom existant : les deux sont fusionnées).
-  async function renameCat(old, v) {
-    const ids = places.filter((p) => sameCat(catOf(p), old)).map((p) => p.id);
+  $('f-cat-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyCatEdit(); } if (e.key === 'Escape') { closeCatEdit(); } });
+  $('f-cat-name').addEventListener('change', () => { if (catEdit) applyCatEdit(); });
+
+  // Rubrique « Catégories » : liste (ordre, nombre de lieux) et fiche d'édition de chaque catégorie.
+  function renderCatManage() {
+    $('cat-editor').hidden = true; $('cat-list-box').hidden = false;
+    const box = $('cat-manage'); box.textContent = '';
+    const all = categories();
+    if (!all.length) box.append(el('p', 'empty', 'Aucune catégorie pour l\'instant.'));
+    all.forEach((n, i) => {
+      const c = findCat(n);
+      const row = el('div', 'row cat-row');
+      const main = el('button', 'cat-main'); main.type = 'button';
+      const count = countOf(n);
+      main.append(badge(n, 'dot', initial(n)), el('span', 'body', n), el('span', 'cnt', count ? `${count} lieu${count > 1 ? 'x' : ''}` : 'vide'));
+      main.onclick = () => openCatEditor(c || { name: n, orphan: true });
+      row.append(main);
+      if (c) {
+        const up = el('button', 'mv', '↑'); up.type = 'button'; up.disabled = i === 0; up.setAttribute('aria-label', 'Monter');
+        const dn = el('button', 'mv', '↓'); dn.type = 'button'; dn.disabled = i >= cats.length - 1; dn.setAttribute('aria-label', 'Descendre');
+        up.onclick = () => moveCat(c, -1); dn.onclick = () => moveCat(c, 1);
+        row.append(up, dn);
+      }
+      box.append(row);
+    });
+    $('cat-msg').textContent = store.noCatTable && store.mode !== 'local'
+      ? 'Les catégories sont gardées sur ce téléphone pour l\'instant : lancez supabase-categories.sql dans Supabase pour les partager avec la liste.' : '';
+  }
+  async function moveCat(c, d) {
+    const list = [...cats].sort((a, b) => a.position - b.position);
+    const i = list.findIndex((x) => x.id === c.id); const j = i + d;
+    if (j < 0 || j >= list.length) return;
+    [list[i], list[j]] = [list[j], list[i]];
     try {
-      await store.renameCategory(ids, v);
-      places.forEach((p) => { if (ids.includes(p.id)) { if (store.noCategory) p.collection = v; else p.category = v; } });
-      if (sameCat(catFilter, old)) catFilter = v;
-      for (const k of Object.keys(catAlias)) if (sameCat(catAlias[k], old)) catAlias[k] = v;
-      if (CAT.defaults.some((d) => sameCat(d, old))) catAlias[old.toLowerCase()] = v;
-      try { localStorage.setItem(ALIAS_KEY, JSON.stringify(catAlias)); } catch (e) { /* rien */ }
-      catExtra = catExtra.filter((c) => !sameCat(c, old)); if (!ids.length) catExtra.push(v); saveExtra();
-      renderAll(false);
-      toast(`« ${old} » renommée en « ${v} »` + (ids.length ? ` (${ids.length} lieu${ids.length > 1 ? 'x' : ''})` : ''));
-      return true;
-    } catch (e) { toast('Renommage impossible : ' + (e.message || e)); return false; }
+      for (const [k, x] of list.entries()) if (x.position !== k) { x.position = k; await store.catSave(x); }
+      cats = list; afterCatsChange();
+    } catch (e) { toast('Impossible de déplacer : ' + (e.message || e)); }
   }
 
-  // Feuille « Catégories » : liste, renommer, créer.
-  function renderCatManage() {
-    const box = $('cat-manage'); box.textContent = '';
-    const names = categories(true);
-    if (!names.length) box.append(el('p', 'empty', 'Aucune catégorie pour l\'instant.'));
-    for (const n of names) {
-      const count = places.filter((p) => sameCat(catOf(p), n)).length;
-      const row = el('button', 'row'); row.type = 'button';
-      const dot = el('span', 'dot' + (catEmoji(n) ? ' emo' : ''), catEmoji(n) || initial(n)); dot.style.background = catColor(n);
-      row.append(dot, el('span', 'body', CAT.info(n).text), el('span', 'cnt', count ? `${count} lieu${count > 1 ? 'x' : ''}` : 'vide'));
-      row.insertAdjacentHTML('beforeend', svgChev);
-      row.onclick = () => {
-        const line = el('div', 'row');
-        const inp = el('input', 'cat-rename'); inp.type = 'text'; inp.maxLength = 40; inp.value = n; inp.setAttribute('enterkeyhint', 'done');
-        const ok = el('button', 'mini strong', 'OK'); ok.type = 'button';
-        const go = async () => {
-          const v = inp.value.trim().replace(/\s+/g, ' ');
-          if (v && v !== n) await renameCat(n, v);
-          renderCatManage();
-        };
-        ok.onclick = go;
-        inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } if (e.key === 'Escape') renderCatManage(); });
-        line.append(inp, ok); row.replaceWith(line); inp.focus(); inp.select();
-      };
-      box.append(row);
+  // Fiche d'édition : nom, icône (emoji, 2 lettres ou image), couleur, classement automatique, suppression.
+  let editing = null; // copie de la catégorie modifiée
+  function openCatEditor(c) {
+    const inf = catInfo(c.name);
+    editing = c.id ? { ...c } : c.orphan
+      ? { id: null, name: c.name, icon_kind: inf.kind, icon: inf.icon, color: inf.color, base: CAT.baseOf(c.name), orphan: true }
+      : { id: null, name: '', icon_kind: 'emoji', icon: '', color: null, base: null };
+    if (!editing.color) editing.color = CAT.palette[(cats.length) % CAT.palette.length];
+    $('cat-list-box').hidden = true; $('cat-editor').hidden = false;
+    $('ce-title').textContent = c.id ? 'Modifier la catégorie' : c.orphan ? `« ${c.name} »` : 'Nouvelle catégorie';
+    $('ce-name').value = editing.name;
+    $('ce-icon').value = editing.icon_kind === 'image' ? '' : (editing.icon || '');
+    $('ce-delete').hidden = !c.id && !c.orphan; $('ce-confirm').hidden = true; $('ce-msg').textContent = '';
+    const sel = $('ce-base'); sel.textContent = '';
+    sel.append(new Option('Jamais (je choisis à la main)', ''));
+    CAT.bases.forEach((b) => sel.append(new Option(`${b.emoji} ${b.label}`, b.id)));
+    sel.value = editing.base || '';
+    renderEditor();
+    if (!c.id && !c.orphan) $('ce-name').focus();
+  }
+  function renderEditor() {
+    const e = editing;
+    document.querySelectorAll('#ce-kind button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.kind === e.icon_kind)));
+    $('ce-icon').hidden = e.icon_kind === 'image';
+    $('ce-icon').maxLength = e.icon_kind === 'letters' ? 2 : 8;
+    $('ce-icon').placeholder = e.icon_kind === 'letters' ? 'Ex. RS' : 'Un emoji, ex. 🍜';
+    $('ce-image-row').hidden = e.icon_kind !== 'image';
+    const sw = $('ce-colors'); sw.textContent = '';
+    for (const col of CAT.palette.concat(['#a0522d', '#868e96', '#212529'])) {
+      const b = el('button', 'swatch'); b.type = 'button'; b.style.background = col; b.setAttribute('aria-label', 'Couleur ' + col);
+      b.setAttribute('aria-pressed', String(e.color === col));
+      b.onclick = () => { e.color = col; renderEditor(); };
+      sw.append(b);
     }
-    $('cat-msg').textContent = store.noCategory
-      ? 'Info : la base n\'a pas encore la colonne « category ». Les catégories sont quand même enregistrées (dans l\'ancienne colonne des collections).' : '';
+    // Aperçu avec les valeurs en cours
+    const prev = $('ce-preview'); prev.textContent = ''; prev.style.cssText = '';
+    prev.style.background = e.color;
+    prev.classList.remove('img', 'emo', 'two', 'one');
+    if (e.icon_kind === 'image' && e.icon && /^data:|^https:/.test(e.icon)) { prev.style.backgroundImage = `url("${e.icon}")`; prev.classList.add('img'); }
+    else {
+      const t = (e.icon_kind === 'image' ? '' : e.icon || '').trim() || initial(e.name);
+      prev.textContent = e.icon_kind === 'letters' ? t.slice(0, 2).toUpperCase() : t;
+      prev.classList.add(e.icon_kind === 'letters' ? (prev.textContent.length > 1 ? 'two' : 'one') : 'emo');
+    }
   }
-  function addCat() {
-    const v = $('cat-new').value.trim().replace(/\s+/g, ' ').slice(0, 40); if (!v) return;
-    if (!categories(true).some((n) => sameCat(n, v))) { catExtra.push(v); saveExtra(); }
-    $('cat-new').value = ''; renderCatManage(); toast(`Catégorie « ${v} » ajoutée`);
-  }
-  $('cat-new-btn').onclick = addCat;
-  $('cat-new').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addCat(); } });
+  document.querySelectorAll('#ce-kind button').forEach((b) => {
+    b.onclick = () => {
+      const k = b.dataset.kind; if (editing.icon_kind === k) return;
+      editing.icon_kind = k;
+      if (k === 'letters') editing.icon = ($('ce-name').value || editing.name).replace(/[^\p{L}\p{N}]/gu, '').slice(0, 2).toUpperCase();
+      else if (k === 'emoji') editing.icon = CAT.bases.find((x) => x.id === editing.base)?.emoji || '';
+      else editing.icon = editing.image || '';
+      $('ce-icon').value = k === 'image' ? '' : editing.icon;
+      renderEditor();
+    };
+  });
+  $('ce-icon').addEventListener('input', () => {
+    let v = $('ce-icon').value;
+    if (editing.icon_kind === 'letters') v = v.replace(/\s/g, '').slice(0, 2).toUpperCase();
+    else { const seg = window.Intl && Intl.Segmenter ? [...new Intl.Segmenter('fr', { granularity: 'grapheme' }).segment(v.trim())] : null; if (seg && seg.length) v = seg[seg.length - 1].segment; }
+    $('ce-icon').value = v; editing.icon = v; renderEditor();
+  });
+  $('ce-name').addEventListener('input', () => { if (!editing.icon) renderEditor(); });
+  $('ce-base').addEventListener('change', () => { editing.base = $('ce-base').value || null; });
+  // Image : réduite à 128 px et enregistrée avec la catégorie.
+  $('ce-image').addEventListener('change', () => {
+    const f = $('ce-image').files && $('ce-image').files[0]; if (!f) return;
+    const img = new Image(); const url = URL.createObjectURL(f);
+    img.onload = () => {
+      const S = 128; const cv = document.createElement('canvas'); cv.width = S; cv.height = S;
+      const k = Math.max(S / img.width, S / img.height); const w = img.width * k; const h = img.height * k;
+      cv.getContext('2d').drawImage(img, (S - w) / 2, (S - h) / 2, w, h);
+      editing.icon = editing.image = cv.toDataURL('image/jpeg', 0.82); URL.revokeObjectURL(url); renderEditor();
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); toast('Image illisible'); };
+    img.src = url; $('ce-image').value = '';
+  });
+  $('ce-cancel').onclick = () => renderCatManage();
+  $('ce-save').onclick = async () => {
+    const e = editing; const msg = $('ce-msg'); msg.textContent = '';
+    const name = $('ce-name').value.trim().replace(/\s+/g, ' ').slice(0, 40);
+    if (!name) { msg.textContent = 'Donnez un nom à la catégorie.'; return; }
+    if (e.icon_kind === 'image' && !(e.icon && /^data:|^https:/.test(e.icon))) { msg.textContent = 'Choisissez une image, ou une autre icône.'; return; }
+    const oldName = e.id ? cats.find((c) => c.id === e.id).name : e.name;
+    const other = cats.find((c) => c.id !== e.id && sameCat(c.name, name));
+    const btn = $('ce-save'); btn.disabled = true;
+    try {
+      if (other) {
+        // Nom déjà pris : on fusionne dans l'autre catégorie.
+        if (e.mergeOk !== other.id) { e.mergeOk = other.id; msg.textContent = `« ${other.name} » existe déjà : touchez encore Enregistrer pour fusionner les deux (ses lieux y passeront).`; return; }
+        const n = oldName ? await moveCatPlaces(oldName, other.name) : 0;
+        if (e.id) { await store.catRemove(e.id); cats = cats.filter((c) => c.id !== e.id); }
+        if (!other.base && e.base) { other.base = e.base; Object.assign(other, await store.catSave(other)); }
+        if (sameCat(catFilter, oldName)) catFilter = other.name;
+        toast(`Fusionnée dans « ${other.name} »` + (n ? ` (${n} lieu${n > 1 ? 'x' : ''})` : ''));
+      } else {
+        const row = { id: e.id || uid(), name, icon_kind: e.icon_kind, icon: (e.icon || '').trim() || null, color: e.color, base: e.base || null, position: e.id ? e.position : nextPos() };
+        const saved = await store.catSave(row);
+        const i = cats.findIndex((c) => c.id === saved.id); if (i >= 0) cats[i] = saved; else cats.push(saved);
+        if (oldName && oldName !== name) {
+          const n = await moveCatPlaces(oldName, name);
+          if (sameCat(catFilter, oldName)) catFilter = name;
+          if (sameCat(selectedCat, oldName)) selectedCat = name;
+          toast(`Catégorie enregistrée` + (n ? ` (${n} lieu${n > 1 ? 'x' : ''} renommé${n > 1 ? 's' : ''})` : ''));
+        } else toast('Catégorie enregistrée');
+      }
+      afterCatsChange(); renderCatManage();
+    } catch (err) { msg.textContent = 'Échec : ' + (err.message || err); }
+    finally { btn.disabled = false; }
+  };
+  $('ce-delete').onclick = () => {
+    const n = countOf(editing.name || '');
+    $('ce-confirm-txt').textContent = n ? `Supprimer « ${editing.name} » ? ${n} lieu${n > 1 ? 'x n\'auront' : ' n\'aura'} plus de catégorie (les lieux restent sur la carte).` : `Supprimer « ${editing.name} » ?`;
+    $('ce-confirm').hidden = false; $('ce-delete').hidden = true;
+  };
+  $('ce-no').onclick = () => { $('ce-confirm').hidden = true; $('ce-delete').hidden = false; };
+  $('ce-yes').onclick = async () => {
+    const e = editing;
+    try {
+      await moveCatPlaces(e.name, '');
+      if (e.id) { await store.catRemove(e.id); cats = cats.filter((c) => c.id !== e.id); }
+      if (sameCat(catFilter, e.name)) catFilter = null;
+      if (sameCat(selectedCat, e.name)) selectedCat = null;
+      toast(`« ${e.name} » supprimée`); afterCatsChange(); renderCatManage();
+    } catch (err) { $('ce-msg').textContent = 'Échec : ' + (err.message || err); }
+  };
+  $('cat-new-btn').onclick = () => openCatEditor({ name: '' });
   $('btn-cats').onclick = () => { closeSheet('sheet-settings'); openSheet('sheet-cats'); };
-  $('f-cat-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyCatEdit(); } if (e.key === 'Escape') { closeCatEdit(); } });
-  $('f-cat-name').addEventListener('change', applyCatEdit);
 
 
   function openAdd(p) {
@@ -933,8 +1153,8 @@
     $('f-note').value = f.note || '';
     $('f-visited').checked = !!f.visited;
     ['url-msg', 'search-msg', 'caption-msg', 'save-msg'].forEach((id) => { $(id).textContent = ''; $(id).classList.remove('err'); });
-    selectedCat = CAT.name(f.category) || (f.id ? mapCat(CAT.guess(f)) : (catFilter && catFilter !== 'none' ? catFilter : null));
-    catTouched = !!CAT.name(f.category) || (!f.id && !!selectedCat);
+    selectedCat = f.id ? catOf(f) : (catFilter && catFilter !== 'none' ? catFilter : null);
+    catTouched = (f.id && rawCat(f) !== undefined) || (!f.id && !!selectedCat);
     $('f-cat-name').hidden = true;
     clearDraft(); sessionToken = null;
     if (hasPos(f)) setDraft({ lat: f.lat, lng: f.lng, place_id: f.place_id || null, name: f.name, address: f.address });
@@ -947,7 +1167,7 @@
   $('form-add').addEventListener('submit', async (e) => {
     e.preventDefault();
     const msg = $('save-msg'); msg.classList.remove('err');
-    if (catEdit === 'new') applyCatEdit();
+    if (catEdit) await applyCatEdit();
     if (aiChecked().length) { saveMany(); return; }
     const name = ($('f-name').value || (draft && draft.name) || $('f-search').value).trim();
     if (!name) { msg.textContent = 'Choisissez un lieu, ou placez le repère à la main.'; msg.classList.add('err'); $('f-search').focus(); return; }
@@ -957,7 +1177,8 @@
       ...old, id, name,
       url: $('f-url').value.trim() || null,
       address: $('f-address').value.trim() || (draft && draft.address) || null,
-      category: selectedCat || (draft && draft.category) || mapCat(CAT.guess({ name, collection: old.collection })) || null,
+      // '' = « sans catégorie » choisi à la main (le classement automatique n'y touche plus).
+      category: selectedCat || (catTouched ? '' : (draft && draft.category) || autoCat(CAT.guessId({ name, collection: old.collection })) || null),
       note: $('f-note').value.trim() || null,
       visited: $('f-visited').checked,
       lat: draft ? draft.lat : null, lng: draft ? draft.lng : null,
@@ -982,7 +1203,8 @@
     current = p;
     const hero = $('d-photo'); hero.style.backgroundImage = ''; hero.classList.add('none');
     $('d-name').textContent = p.name;
-    const pc = catOf(p); $('d-category').hidden = !pc; $('d-category').textContent = pc ? catLabel(pc) : ''; $('d-category').style.color = pc ? catColor(pc) : '';
+    const pc = catOf(p); const dc = $('d-category'); dc.hidden = !pc; dc.textContent = '';
+    if (pc) { dc.append(badge(pc, 'cbadge'), pc); dc.style.color = catInfo(pc).color; }
     $('d-visited').hidden = !p.visited;
     $('d-sub').textContent = '';
     $('d-address').textContent = p.address || (hasPos(p) ? `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}` : 'Pas d\'adresse');
@@ -1417,12 +1639,13 @@
     await store.init();
     renderBanner();
     places = await store.list_().catch(() => []);
+    await loadCats();
     renderAll(false);
     await mapReady;
     autoLocate();
     renderAll(true);
     backfillCategories();
-    store.subscribe(() => refresh());
+    store.subscribe(() => refresh(), async () => { await loadCats(); renderAll(false); });
     loadInbox();
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(); loadInbox(); } });
     const params = new URLSearchParams(location.search);
