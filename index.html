@@ -121,7 +121,7 @@
         <span class="group-label">Catégorie</span>
         <div id="cat-picker" class="coll-picker"></div>
         <input id="f-cat-name" type="text" maxlength="40" enterkeyhint="done" hidden>
-        <p class="hint">Choisie toute seule d'après Google quand c'est possible. Touchez pour changer, créer ou renommer.</p>
+        <p class="hint">Choisie toute seule d'après Google quand c'est possible. Touchez une autre catégorie pour la changer.</p>
       </div>
 
       <div class="group">
@@ -169,6 +169,21 @@
 </div>
 
 <!-- Réglages -->
+<!-- Catégories : renommer, créer -->
+<div id="sheet-cats" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="cats-title">
+  <div class="sheet-card">
+    <div class="grabber" aria-hidden="true"></div>
+    <div class="sheet-head"><h2 id="cats-title">Catégories</h2><button type="button" class="x" data-close aria-label="Fermer">✕</button></div>
+    <p class="hint">Touchez une catégorie pour la renommer : tous ses lieux suivent. Un emoji au début du nom s'affiche dans le repère (ex. « 🥐 Brunch »).</p>
+    <div id="cat-manage" class="list"></div>
+    <div class="field-row cat-new">
+      <input id="cat-new" type="text" maxlength="40" placeholder="Nouvelle catégorie" enterkeyhint="done">
+      <button type="button" id="cat-new-btn" class="mini strong">Ajouter</button>
+    </div>
+    <p id="cat-msg" class="hint"></p>
+  </div>
+</div>
+
 <div id="sheet-settings" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="s-title">
   <div class="sheet-card tall">
     <div class="grabber" aria-hidden="true"></div>
@@ -200,6 +215,10 @@
       </ol>
     </div>
     <div class="group">
+      <span class="group-label">Catégories</span>
+      <button type="button" id="btn-cats" class="mini" style="align-self:flex-start">✎ Modifier les catégories</button>
+    </div>
+    <div class="group">
       <span class="group-label">Aide</span>
       <button type="button" id="btn-guide" class="mini" style="align-self:flex-start">Comment utiliser l'app</button>
     </div>
@@ -215,7 +234,7 @@
       </div>
       <p id="backup-msg" class="hint"></p>
     </div>
-    <p class="hint" style="text-align:center">Let's Eat · version 1.3.0</p>
+    <p class="hint" style="text-align:center">Let's Eat · version 1.4.0</p>
   </div>
 </div>
 
@@ -265,7 +284,7 @@
     <section class="g-sec">
       <h3><span class="g-ico" style="background:#e8590c" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg></span>Explorer la carte</h3>
       <ul>
-        <li>Chaque repère est un lieu, coloré selon sa <strong>catégorie</strong> (🍽️ Restaurants, 🍰 Desserts, ☕ Cafés, 🍸 Bars, 🎡 Activités…), choisie toute seule d'après Google. En ajoutant ou modifiant un lieu, on peut la changer, en créer une nouvelle ou la renommer.</li>
+        <li>Chaque repère est un lieu, coloré selon sa <strong>catégorie</strong> (🍽️ Restaurants, 🍰 Desserts, ☕ Cafés, 🍸 Bars, 🎡 Activités…), choisie toute seule d'après Google. On la change en modifiant le lieu. Pour renommer ou créer une catégorie : la pastille « ✎ Modifier » au bout des filtres, ou Réglages &gt; Catégories.</li>
         <li>Les pastilles sous la recherche <strong>filtrent</strong> par catégorie. La pastille « Cacher les testés » masque les lieux déjà testés. La barre de recherche trouve un lieu par nom, adresse, catégorie ou note.</li>
         <li>Le bouton flèche affiche <strong>votre position</strong> (point bleu). Le bouton «&nbsp;lieux&nbsp;» ouvre la liste complète.</li>
       </ul>
