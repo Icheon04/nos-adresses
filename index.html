@@ -27,6 +27,7 @@
     <input id="q" type="search" placeholder="Rechercher dans nos adresses" autocomplete="off" enterkeyhint="search">
     <button id="btn-settings" class="avatar" type="button" aria-label="Réglages"></button>
   </div>
+  <nav id="cat-filters" class="filters" aria-label="Filtrer par catégorie"></nav>
   <nav id="filters" class="filters" aria-label="Filtrer par collection"></nav>
   <div id="mode-banner" class="banner glass" hidden></div>
   <div id="near" class="near glass" hidden role="status" aria-live="polite">
@@ -124,6 +125,12 @@
       </div>
 
       <div class="group">
+        <span class="group-label">Catégorie</span>
+        <div id="cat-picker" class="coll-picker"></div>
+        <p class="hint">Choisie toute seule d'après Google quand c'est possible. Touchez pour changer.</p>
+      </div>
+
+      <div class="group">
         <label class="group-label" for="f-note">Note</label>
         <textarea id="f-note" rows="2" placeholder="Réserver, demander la terrasse…"></textarea>
         <label class="switch-row" for="f-visited">Déjà testé <input id="f-visited" type="checkbox" role="switch"><span class="switch" aria-hidden="true"></span></label>
@@ -138,7 +145,7 @@
   <div class="sheet-card tall detail">
     <div id="d-photo" class="hero"><div class="grabber light" aria-hidden="true"></div><button type="button" class="x over" data-close aria-label="Fermer">✕</button></div>
     <div class="detail-body">
-      <div class="d-meta"><span id="d-collection" class="tag"></span><span id="d-visited" class="tag ok" hidden>Déjà testé</span></div>
+      <div class="d-meta"><span id="d-category" class="tag" hidden></span><span id="d-collection" class="tag"></span><span id="d-visited" class="tag ok" hidden>Déjà testé</span></div>
       <h2 id="d-name"></h2>
       <p id="d-sub" class="d-sub"></p>
       <div class="actions">
@@ -214,7 +221,7 @@
       </div>
       <p id="backup-msg" class="hint"></p>
     </div>
-    <p class="hint" style="text-align:center">Let's Eat · version 1.0.0</p>
+    <p class="hint" style="text-align:center">Let's Eat · version 1.1.0</p>
   </div>
 </div>
 
@@ -264,8 +271,9 @@
     <section class="g-sec">
       <h3><span class="g-ico" style="background:#e8590c" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg></span>Explorer la carte</h3>
       <ul>
-        <li>Chaque repère est un lieu, coloré selon sa <strong>collection</strong> (Resto, Bar, Café…). Choisissez la collection en ajoutant le lieu.</li>
-        <li>Les pastilles sous la recherche <strong>filtrent</strong> par collection. La barre de recherche trouve un lieu par nom, adresse ou note.</li>
+        <li>Chaque repère est un lieu, coloré selon sa <strong>collection</strong> (Favoris, Week-end, Voyage à Lyon…). Choisissez la collection en ajoutant le lieu.</li>
+        <li>Chaque lieu a aussi une <strong>catégorie</strong> (🍽️ Restaurants, 🍰 Desserts, ☕ Cafés, 🍸 Bars, 🎡 Activités…), choisie toute seule d'après Google et affichée dans son repère.</li>
+        <li>Les pastilles sous la recherche <strong>filtrent</strong> : la première ligne par catégorie, la seconde par collection. On peut combiner les deux. La barre de recherche trouve un lieu par nom, adresse, catégorie ou note.</li>
         <li>Le bouton flèche affiche <strong>votre position</strong> (point bleu). Le bouton «&nbsp;lieux&nbsp;» ouvre la liste complète.</li>
       </ul>
     </section>
@@ -297,6 +305,7 @@
 
 <script src="config.js"></script>
 <script src="vendor/supabase.js"></script>
+<script src="categories.js"></script>
 <script src="app.js"></script>
 <script src="guide.js"></script>
 </body>
