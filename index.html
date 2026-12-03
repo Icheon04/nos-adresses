@@ -28,7 +28,6 @@
     <button id="btn-settings" class="avatar" type="button" aria-label="Réglages"></button>
   </div>
   <nav id="cat-filters" class="filters" aria-label="Filtrer par catégorie"></nav>
-  <nav id="filters" class="filters" aria-label="Filtrer par collection"></nav>
   <div id="mode-banner" class="banner glass" hidden></div>
   <div id="near" class="near glass" hidden role="status" aria-live="polite">
     <button type="button" id="near-open" class="near-main"><span class="near-ico" aria-hidden="true">📍</span><span class="near-txt"><strong id="near-name"></strong><span id="near-sub"></span></span></button>
@@ -119,15 +118,10 @@
       </div>
 
       <div class="group">
-        <span class="group-label">Collection</span>
-        <div id="coll-picker" class="coll-picker"></div>
-        <input id="f-collection" type="text" placeholder="Nouvelle collection" hidden>
-      </div>
-
-      <div class="group">
         <span class="group-label">Catégorie</span>
         <div id="cat-picker" class="coll-picker"></div>
-        <p class="hint">Choisie toute seule d'après Google quand c'est possible. Touchez pour changer.</p>
+        <input id="f-cat-name" type="text" maxlength="40" enterkeyhint="done" hidden>
+        <p class="hint">Choisie toute seule d'après Google quand c'est possible. Touchez pour changer, créer ou renommer.</p>
       </div>
 
       <div class="group">
@@ -145,7 +139,7 @@
   <div class="sheet-card tall detail">
     <div id="d-photo" class="hero"><div class="grabber light" aria-hidden="true"></div><button type="button" class="x over" data-close aria-label="Fermer">✕</button></div>
     <div class="detail-body">
-      <div class="d-meta"><span id="d-category" class="tag" hidden></span><span id="d-collection" class="tag"></span><span id="d-visited" class="tag ok" hidden>Déjà testé</span></div>
+      <div class="d-meta"><span id="d-category" class="tag" hidden></span><span id="d-visited" class="tag ok" hidden>Déjà testé</span></div>
       <h2 id="d-name"></h2>
       <p id="d-sub" class="d-sub"></p>
       <div class="actions">
@@ -221,7 +215,7 @@
       </div>
       <p id="backup-msg" class="hint"></p>
     </div>
-    <p class="hint" style="text-align:center">Let's Eat · version 1.2.0</p>
+    <p class="hint" style="text-align:center">Let's Eat · version 1.3.0</p>
   </div>
 </div>
 
@@ -271,9 +265,8 @@
     <section class="g-sec">
       <h3><span class="g-ico" style="background:#e8590c" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg></span>Explorer la carte</h3>
       <ul>
-        <li>Chaque repère est un lieu, coloré selon sa <strong>collection</strong> (Favoris, Week-end, Voyage à Lyon…). Choisissez la collection en ajoutant le lieu.</li>
-        <li>Chaque lieu a aussi une <strong>catégorie</strong> (🍽️ Restaurants, 🍰 Desserts, ☕ Cafés, 🍸 Bars, 🎡 Activités…), choisie toute seule d'après Google et affichée dans son repère.</li>
-        <li>Les pastilles sous la recherche <strong>filtrent</strong> : la première ligne par catégorie, la seconde par collection. On peut combiner les deux. La barre de recherche trouve un lieu par nom, adresse, catégorie ou note.</li>
+        <li>Chaque repère est un lieu, coloré selon sa <strong>catégorie</strong> (🍽️ Restaurants, 🍰 Desserts, ☕ Cafés, 🍸 Bars, 🎡 Activités…), choisie toute seule d'après Google. En ajoutant ou modifiant un lieu, on peut la changer, en créer une nouvelle ou la renommer.</li>
+        <li>Les pastilles sous la recherche <strong>filtrent</strong> par catégorie. La pastille « Cacher les testés » masque les lieux déjà testés. La barre de recherche trouve un lieu par nom, adresse, catégorie ou note.</li>
         <li>Le bouton flèche affiche <strong>votre position</strong> (point bleu). Le bouton «&nbsp;lieux&nbsp;» ouvre la liste complète.</li>
       </ul>
     </section>
