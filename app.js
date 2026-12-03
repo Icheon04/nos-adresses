@@ -134,6 +134,15 @@
       const { error } = await sb.from('places').update(this.noCategory ? { collection: category } : { category }).eq('id', id);
       if (error) throw error;
     },
+    async setVisited(id, visited) {
+      if (this.mode === 'local') {
+        const all = readLocal(); const x = all.find((y) => y.id === id);
+        if (x) { x.visited = visited; writeLocal(all); }
+        return;
+      }
+      const { error } = await sb.from('places').update({ visited }).eq('id', id);
+      if (error) throw error;
+    },
     async remove(id) {
       if (this.mode === 'local') { writeLocal(readLocal().filter((x) => x.id !== id)); return; }
       const { error } = await sb.from('places').delete().eq('id', id);
@@ -1205,7 +1214,7 @@
     $('d-name').textContent = p.name;
     const pc = catOf(p); const dc = $('d-category'); dc.hidden = !pc; dc.textContent = '';
     if (pc) { dc.append(badge(pc, 'cbadge'), pc); dc.style.color = catInfo(pc).color; }
-    $('d-visited').hidden = !p.visited;
+    showVisited(p);
     $('d-sub').textContent = '';
     $('d-address').textContent = p.address || (hasPos(p) ? `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}` : 'Pas d\'adresse');
     $('d-note-row').hidden = !p.note; $('d-note').textContent = p.note || '';
@@ -1266,6 +1275,27 @@
     const a = el('a', '', 'Chargement du post…'); a.href = parsed.url; a.target = '_blank'; a.rel = 'noopener';
     bq.append(a); $('d-embed').append(bq);
     loadEmbed().then(() => window.instgrm && window.instgrm.Embeds.process()).catch(() => { a.textContent = 'Voir le post sur Instagram'; });
+  };
+  // Bouton « Testé » de la fiche : bascule et enregistre tout de suite, sans passer par Modifier.
+  function showVisited(p) {
+    const on = !!p.visited, b = $('d-visit');
+    $('d-visited').hidden = !on;
+    b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
+    $('d-visit-label').textContent = on ? 'Testé' : 'Testé ?';
+  }
+  $('d-visit').onclick = async () => {
+    const p = current; if (!p) return;
+    const b = $('d-visit'); if (b.disabled) return;
+    const was = !!p.visited;
+    p.visited = !was; showVisited(p); b.disabled = true;
+    try {
+      await store.setVisited(p.id, p.visited);
+      renderAll();
+      toast(p.visited ? 'Marqué comme testé' : 'Retiré des lieux testés');
+    } catch (err) {
+      p.visited = was; if (current === p) showVisited(p);
+      toast('Échec de l\'enregistrement : ' + (err.message || err));
+    } finally { b.disabled = false; }
   };
   $('d-edit').onclick = () => { const p = current; closeSheet('sheet-detail'); openAdd(p); };
   $('d-delete').onclick = () => { $('d-delete').hidden = true; $('d-confirm').hidden = false; };

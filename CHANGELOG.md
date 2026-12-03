@@ -2,6 +2,12 @@
 
 Toutes les fonctionnalités de Let's Eat, version par version. La plus récente est en haut.
 
+## 1.6.0 (03/12/2026)
+
+- Nouveau bouton « Testé ? » directement sur la fiche d'un lieu, à côté d'Itinéraire, Instagram, Google et Modifier. Un toucher suffit : le bouton passe au vert (« Testé »), le repère prend sa coche verte et c'est enregistré tout de suite pour toute la liste. Un second toucher annule.
+- Plus besoin de passer par « Modifier » pour ça (la case « Déjà testé » reste aussi dans le formulaire).
+- Le guide d'utilisation explique le nouveau bouton.
+
 ## 1.5.0 (03/12/2026)
 
 ### Catégories entièrement personnalisables, propres à chaque liste
