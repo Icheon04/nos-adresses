@@ -37,6 +37,8 @@
     },
     get ready() { return this.mode === 'local' || (!!this.session && !!this.listId); },
     get who() { return this.session ? this.session.user.email : ''; },
+    get avatar() { const m = this.session && this.session.user.user_metadata; return (m && (m.avatar_url || m.picture)) || ''; },
+    get firstName() { const m = this.session && this.session.user.user_metadata; return (m && (m.given_name || m.full_name || m.name)) || ''; },
     get list() { return this.lists.find((l) => l.id === this.listId) || null; },
     // Accepte les invitations reçues, crée une première liste si besoin, choisit la liste active.
     async loadLists() {
@@ -347,8 +349,26 @@
       b.append(btn); b.hidden = false;
     } else b.hidden = true;
     $('q').placeholder = store.list ? `Rechercher dans « ${store.list.name} »` : 'Rechercher dans nos adresses';
-    $('btn-settings').textContent = store.who ? initial(store.who) : '';
-    if (!store.who) $('btn-settings').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>';
+    renderAvatar();
+  }
+
+  // Bouton Réglages : photo de profil Google si elle existe, sinon l'initiale du prénom.
+  function renderAvatar() {
+    const b = $('btn-settings');
+    const letter = store.who ? initial(store.firstName || store.who) : '';
+    const showLetter = () => {
+      b.classList.remove('has-photo');
+      b.textContent = letter;
+      if (!letter) b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>';
+    };
+    const url = store.who ? store.avatar : '';
+    if (!url) return showLetter();
+    if (b.querySelector('img') && b.querySelector('img').getAttribute('src') === url) return;
+    const img = document.createElement('img');
+    img.alt = ''; img.referrerPolicy = 'no-referrer'; img.decoding = 'async';
+    img.onerror = showLetter;
+    img.src = url;
+    b.textContent = ''; b.classList.add('has-photo'); b.append(img);
   }
 
   // ---------- Feuilles ----------

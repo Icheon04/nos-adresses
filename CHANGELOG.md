@@ -2,6 +2,11 @@
 
 Toutes les fonctionnalités de Let's Eat, version par version. La plus récente est en haut.
 
+## 1.2.0 (03/12/2026)
+
+- Le bouton Réglages en haut à droite affiche maintenant la photo de profil du compte Google.
+- Sans photo de profil (ou si elle ne charge pas), il affiche l'initiale du prénom, comme avant.
+
 ## 1.1.0 (03/12/2026)
 
 ### Catégories de lieu
