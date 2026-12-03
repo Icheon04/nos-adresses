@@ -263,3 +263,8 @@ textarea { resize: vertical; }
 .pin.emo, .row .dot.emo { font-size: 17px; font-weight: 400; }
 #f-cat-name { margin-top: 8px; }
 .chip.hide-visited svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.cat-new { margin-top: 12px; }
+.cat-new input { flex: 1; min-width: 0; }
+.row .cnt { margin-left: auto; color: var(--muted, #8e8e93); font-size: 15px; }
+.row input.cat-rename { flex: 1; min-width: 0; }
+.chip.edit-cats { color: var(--accent); }

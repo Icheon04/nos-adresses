@@ -93,6 +93,7 @@
       if (!this.session || !this.listId) return [];
       const { data, error } = await sb.from('places').select('*').eq('list_id', this.listId).order('created_at', { ascending: false });
       if (error) throw error;
+      if (data.length && !('category' in data[0])) this.noCategory = true;
       return data;
     },
     async save(p) {
@@ -102,12 +103,13 @@
         writeLocal(all); return p;
       }
       const row = { ...p, list_id: p.list_id || this.listId, added_by: p.added_by || this.who };
-      if (this.noCategory) delete row.category;
-      let { data, error } = await sb.from('places').upsert(row).select().single();
-      if (error && 'category' in row && /category/i.test(error.message || '')) {
-        // Base pas encore mise à jour (colonne « category » absente) : on enregistre sans la catégorie.
-        this.noCategory = true; delete row.category;
-        ({ data, error } = await sb.from('places').upsert(row).select().single());
+      // Base pas encore mise à jour (colonne « category » absente) : la catégorie va dans l'ancienne
+      // colonne « collection », qui n'est plus affichée. Rien n'est perdu quand la colonne est ajoutée.
+      const noCat = (r) => { const { category, ...rest } = r; return { ...rest, collection: category || null }; };
+      let { data, error } = await sb.from('places').upsert(this.noCategory ? noCat(row) : row).select().single();
+      if (error && !this.noCategory && /category/i.test(error.message || '')) {
+        this.noCategory = true;
+        ({ data, error } = await sb.from('places').upsert(noCat(row)).select().single());
       }
       if (error) throw error;
       return data;
@@ -118,7 +120,7 @@
         const all = readLocal(); all.forEach((x) => { if (ids.includes(x.id)) x.category = category; }); writeLocal(all);
         return;
       }
-      const { error } = await sb.from('places').update({ category }).in('id', ids);
+      const { error } = await sb.from('places').update(this.noCategory ? { collection: category } : { category }).in('id', ids);
       if (error) throw error;
     },
     async setCategory(id, category) {
@@ -127,7 +129,7 @@
         if (x) { x.category = category; writeLocal(all); }
         return;
       }
-      const { error } = await sb.from('places').update({ category }).eq('id', id);
+      const { error } = await sb.from('places').update(this.noCategory ? { collection: category } : { category }).eq('id', id);
       if (error) throw error;
     },
     async remove(id) {
@@ -160,7 +162,7 @@
   const hasPos = (p) => typeof p.lat === 'number' && typeof p.lng === 'number';
   const CAT = window.LE_CATEGORIES;
   // Nom de la catégorie enregistrée, sinon devinée d'après l'ancienne collection ou le nom du lieu.
-  const catOf = (p) => CAT.name(p.category) || mapCat(CAT.guess(p));
+  const catOf = (p) => CAT.name(p.category) || CAT.name(p.collection) || mapCat(CAT.guess(p));
   const catLabel = (n) => (n ? CAT.info(n).label : 'Sans catégorie');
   const catEmoji = (n) => CAT.info(n).emoji;
   const catColor = (n) => CAT.info(n).color;
@@ -169,10 +171,15 @@
   const ALIAS_KEY = 'nos-adresses.catAlias.v1';
   let catAlias = {}; try { catAlias = JSON.parse(localStorage.getItem(ALIAS_KEY) || '{}') || {}; } catch (e) { /* rien */ }
   const mapCat = (n) => (n && catAlias[n.toLowerCase()]) || n;
+  // Catégories créées sans lieu pour l'instant (gardées sur ce téléphone jusqu'au premier lieu).
+  const EXTRA_KEY = 'nos-adresses.catExtra.v1';
+  let catExtra = []; try { catExtra = JSON.parse(localStorage.getItem(EXTRA_KEY) || '[]') || []; } catch (e) { /* rien */ }
+  const saveExtra = () => { try { localStorage.setItem(EXTRA_KEY, JSON.stringify(catExtra)); } catch (e) { /* rien */ } };
   // Catégories utilisées dans la liste, dans l'ordre de base puis par ordre alphabétique.
-  function categories() {
+  function categories(withExtra) {
     const seen = new Map();
     for (const p of places) { const c = catOf(p); if (c && !seen.has(c.toLowerCase())) seen.set(c.toLowerCase(), c); }
+    if (withExtra) for (const c of catExtra) if (!seen.has(c.toLowerCase())) seen.set(c.toLowerCase(), c);
     return [...seen.values()].sort((a, b) => (CAT.order(a) - CAT.order(b)) || a.localeCompare(b, 'fr'));
   }
   const HIDE_KEY = 'nos-adresses.hideVisited.v1';
@@ -272,7 +279,7 @@
       };
       nav.append(h);
     }
-    if (names.length + (none ? 1 : 0) < 2) return;
+    const many = names.length + (none ? 1 : 0) >= 2;
     const mk = (label, value) => {
       const b = el('button', 'chip'); b.type = 'button';
       b.setAttribute('aria-pressed', String(catFilter === value || sameCat(catFilter, value)));
@@ -280,9 +287,15 @@
       b.onclick = () => { catFilter = catFilter === value ? null : value; renderAll(true); };
       nav.append(b);
     };
-    mk('Tout', null);
-    names.forEach((n) => mk(catLabel(n), n));
-    if (none) mk('Sans catégorie', 'none');
+    if (many) {
+      mk('Tout', null);
+      names.forEach((n) => mk(catLabel(n), n));
+      if (none) mk('Sans catégorie', 'none');
+    }
+    if (!places.length) return;
+    const ed = el('button', 'chip edit-cats', '✎ Modifier'); ed.type = 'button';
+    ed.onclick = () => openSheet('sheet-cats');
+    nav.append(ed);
   }
 
   function renderList() {
@@ -322,9 +335,9 @@
   // une seule fois par lieu et par ouverture de l'app.
   const catTried = new Set();
   async function backfillCategories() {
-    if (backfillCategories.busy || store.noCategory || !store.ready) return;
-    if (store.mode === 'shared' && places.length && !('category' in places[0])) { store.noCategory = true; return; }
-    const todo = places.filter((p) => !p.category && !catTried.has(p.id)).slice(0, 60);
+    if (backfillCategories.busy || !store.ready) return;
+    // Lieux sans catégorie (ni ancienne collection, qui vaut catégorie) : classés une fois.
+    const todo = places.filter((p) => !p.category && !p.collection && !catTried.has(p.id)).slice(0, 60);
     if (!todo.length) return;
     backfillCategories.busy = true; let changed = 0;
     try {
@@ -344,7 +357,7 @@
         await store.setCategory(p.id, c);
         p.category = c; changed++;
       }
-    } catch (e) { store.noCategory = true; } finally { backfillCategories.busy = false; }
+    } catch (e) { /* réseau : on réessaiera à la prochaine ouverture */ } finally { backfillCategories.busy = false; }
     if (changed) renderAll(false);
   }
 
@@ -380,7 +393,7 @@
   }
 
   // ---------- Feuilles ----------
-  function openSheet(id) { $(id).hidden = false; if (id === 'sheet-settings') { renderAccount(); renderNearSettings(); renderShareShortcut(); } }
+  function openSheet(id) { $(id).hidden = false; if (id === 'sheet-cats') renderCatManage(); if (id === 'sheet-settings') { renderAccount(); renderNearSettings(); renderShareShortcut(); } }
   function closeSheet(id) { $(id).hidden = true; if (id === 'sheet-add') clearDraft(); }
   document.querySelectorAll('.sheet').forEach((s) => {
     s.addEventListener('click', (e) => { if (e.target === s || e.target.closest('[data-close]')) closeSheet(s.id); });
@@ -816,7 +829,7 @@
   let catEdit = null; // null | 'new' | 'rename'
   function renderCatPicker() {
     const box = $('cat-picker'); box.textContent = '';
-    const used = categories();
+    const used = categories(true);
     const all = used.length ? [...used] : [...CAT.defaults];
     if (selectedCat && !all.some((n) => sameCat(n, selectedCat))) all.push(selectedCat);
     for (const n of all) {
@@ -828,11 +841,9 @@
     const add = el('button', 'chip', '+ Nouvelle'); add.type = 'button';
     add.onclick = () => openCatEdit('new');
     box.append(add);
-    if (selectedCat && used.some((n) => sameCat(n, selectedCat))) {
-      const ren = el('button', 'chip', '✎ Renommer'); ren.type = 'button';
-      ren.onclick = () => openCatEdit('rename');
-      box.append(ren);
-    }
+    const ren = el('button', 'chip edit-cats', '✎ Renommer'); ren.type = 'button';
+    ren.onclick = () => { if (selectedCat) openCatEdit('rename'); else toast('Touchez d\'abord la catégorie à renommer'); };
+    box.append(ren);
   }
   function openCatEdit(mode) {
     catEdit = mode; const inp = $('f-cat-name');
@@ -848,19 +859,63 @@
     if (!v) { renderCatPicker(); return; }
     if (mode === 'new') { selectedCat = categories().find((n) => sameCat(n, v)) || v; catTouched = true; renderCatPicker(); return; }
     const old = selectedCat; if (!old || old === v) { renderCatPicker(); return; }
+    if (await renameCat(old, v)) { selectedCat = v; catTouched = true; }
+    renderCatPicker();
+  }
+  // Renomme une catégorie sur tous ses lieux (vers un nom existant : les deux sont fusionnées).
+  async function renameCat(old, v) {
     const ids = places.filter((p) => sameCat(catOf(p), old)).map((p) => p.id);
     try {
       await store.renameCategory(ids, v);
-      places.forEach((p) => { if (ids.includes(p.id)) p.category = v; });
+      places.forEach((p) => { if (ids.includes(p.id)) { if (store.noCategory) p.collection = v; else p.category = v; } });
       if (sameCat(catFilter, old)) catFilter = v;
       for (const k of Object.keys(catAlias)) if (sameCat(catAlias[k], old)) catAlias[k] = v;
       if (CAT.defaults.some((d) => sameCat(d, old))) catAlias[old.toLowerCase()] = v;
       try { localStorage.setItem(ALIAS_KEY, JSON.stringify(catAlias)); } catch (e) { /* rien */ }
-      selectedCat = v; catTouched = true;
-      renderAll(false); renderCatPicker();
+      catExtra = catExtra.filter((c) => !sameCat(c, old)); if (!ids.length) catExtra.push(v); saveExtra();
+      renderAll(false);
       toast(`« ${old} » renommée en « ${v} »` + (ids.length ? ` (${ids.length} lieu${ids.length > 1 ? 'x' : ''})` : ''));
-    } catch (e) { toast('Renommage impossible : ' + (e.message || e)); renderCatPicker(); }
+      return true;
+    } catch (e) { toast('Renommage impossible : ' + (e.message || e)); return false; }
   }
+
+  // Feuille « Catégories » : liste, renommer, créer.
+  function renderCatManage() {
+    const box = $('cat-manage'); box.textContent = '';
+    const names = categories(true);
+    if (!names.length) box.append(el('p', 'empty', 'Aucune catégorie pour l\'instant.'));
+    for (const n of names) {
+      const count = places.filter((p) => sameCat(catOf(p), n)).length;
+      const row = el('button', 'row'); row.type = 'button';
+      const dot = el('span', 'dot' + (catEmoji(n) ? ' emo' : ''), catEmoji(n) || initial(n)); dot.style.background = catColor(n);
+      row.append(dot, el('span', 'body', CAT.info(n).text), el('span', 'cnt', count ? `${count} lieu${count > 1 ? 'x' : ''}` : 'vide'));
+      row.insertAdjacentHTML('beforeend', svgChev);
+      row.onclick = () => {
+        const line = el('div', 'row');
+        const inp = el('input', 'cat-rename'); inp.type = 'text'; inp.maxLength = 40; inp.value = n; inp.setAttribute('enterkeyhint', 'done');
+        const ok = el('button', 'mini strong', 'OK'); ok.type = 'button';
+        const go = async () => {
+          const v = inp.value.trim().replace(/\s+/g, ' ');
+          if (v && v !== n) await renameCat(n, v);
+          renderCatManage();
+        };
+        ok.onclick = go;
+        inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } if (e.key === 'Escape') renderCatManage(); });
+        line.append(inp, ok); row.replaceWith(line); inp.focus(); inp.select();
+      };
+      box.append(row);
+    }
+    $('cat-msg').textContent = store.noCategory
+      ? 'Info : la base n\'a pas encore la colonne « category ». Les catégories sont quand même enregistrées (dans l\'ancienne colonne des collections).' : '';
+  }
+  function addCat() {
+    const v = $('cat-new').value.trim().replace(/\s+/g, ' ').slice(0, 40); if (!v) return;
+    if (!categories(true).some((n) => sameCat(n, v))) { catExtra.push(v); saveExtra(); }
+    $('cat-new').value = ''; renderCatManage(); toast(`Catégorie « ${v} » ajoutée`);
+  }
+  $('cat-new-btn').onclick = addCat;
+  $('cat-new').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addCat(); } });
+  $('btn-cats').onclick = () => { closeSheet('sheet-settings'); openSheet('sheet-cats'); };
   $('f-cat-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyCatEdit(); } if (e.key === 'Escape') { closeCatEdit(); } });
   $('f-cat-name').addEventListener('change', applyCatEdit);
 

@@ -2,6 +2,13 @@
 
 Toutes les fonctionnalités de Let's Eat, version par version. La plus récente est en haut.
 
+## 1.4.0 (03/12/2026)
+
+- Correctif : changer la catégorie d'un lieu s'enregistre maintenant à coup sûr. Avant, si la base n'avait pas encore la colonne « category » (ou après une petite erreur réseau), le changement était ignoré sans prévenir. L'app range maintenant la catégorie dans l'ancienne colonne des collections tant que la nouvelle n'existe pas.
+- Nouvelle fenêtre « Catégories » pour les gérer : renommer une catégorie (tous ses lieux suivent, renommer vers un nom existant fusionne les deux) et en créer une nouvelle. On l'ouvre avec la pastille « ✎ Modifier » au bout des filtres, ou dans Réglages > Catégories.
+- Dans le formulaire d'un lieu, « ✎ Renommer » est toujours visible à côté de « + Nouvelle ».
+- Un lieu qui n'avait qu'une ancienne collection la garde comme catégorie.
+
 ## 1.3.0 (03/12/2026)
 
 - Les collections disparaissent : il n'y a plus qu'une seule façon de ranger les lieux, la **Catégorie**, et une seule ligne de filtres sur la carte.
