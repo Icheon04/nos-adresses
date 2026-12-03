@@ -46,6 +46,7 @@ create table if not exists public.places (
 );
 alter table public.places add column if not exists list_id uuid references public.lists on delete cascade;
 alter table public.places add column if not exists place_id text;
+alter table public.places add column if not exists category text; -- Restaurants, Desserts, Activités… (v1.1.0)
 create index if not exists places_list_idx on public.places (list_id);
 
 -- Fonctions utilitaires (security definer : elles lisent les membres sans boucle de règles)

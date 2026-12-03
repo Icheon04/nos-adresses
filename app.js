@@ -101,9 +101,24 @@
         writeLocal(all); return p;
       }
       const row = { ...p, list_id: p.list_id || this.listId, added_by: p.added_by || this.who };
-      const { data, error } = await sb.from('places').upsert(row).select().single();
+      if (this.noCategory) delete row.category;
+      let { data, error } = await sb.from('places').upsert(row).select().single();
+      if (error && 'category' in row && /category/i.test(error.message || '')) {
+        // Base pas encore mise à jour (colonne « category » absente) : on enregistre sans la catégorie.
+        this.noCategory = true; delete row.category;
+        ({ data, error } = await sb.from('places').upsert(row).select().single());
+      }
       if (error) throw error;
       return data;
+    },
+    async setCategory(id, category) {
+      if (this.mode === 'local') {
+        const all = readLocal(); const x = all.find((y) => y.id === id);
+        if (x) { x.category = category; writeLocal(all); }
+        return;
+      }
+      const { error } = await sb.from('places').update({ category }).eq('id', id);
+      if (error) throw error;
     },
     async remove(id) {
       if (this.mode === 'local') { writeLocal(readLocal().filter((x) => x.id !== id)); return; }
@@ -129,10 +144,18 @@
   let draft = null;         // {lat, lng, place_id?, name?, address?, photo?, rating?, ratingCount?}
   let selectedColl = null;
   let sessionToken = null;
+  let catFilter = null;     // catégorie filtrée sur la carte ('none' = sans catégorie)
+  let selectedCat = null;   // catégorie choisie dans le formulaire
+  let catTouched = false;   // choisie à la main : ne plus la remplacer automatiquement
 
   const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(16) + Math.random().toString(16).slice(2));
   const hasPos = (p) => typeof p.lat === 'number' && typeof p.lng === 'number';
   const collName = (p) => p.collection || 'Sans collection';
+  const CAT = window.LE_CATEGORIES;
+  // Catégorie enregistrée, sinon devinée d'après la collection ou le nom.
+  const catOf = (p) => (CAT.valid(p.category) ? p.category : CAT.guess(p));
+  const catLabel = (id) => (CAT.get(id) || { label: 'Sans catégorie' }).label;
+  const catEmoji = (id) => (CAT.get(id) || {}).emoji || '';
   function colorFor(name) {
     if (!name || name === 'Sans collection') return '#8e8e93';
     let h = 0; for (const c of name.toLowerCase()) h = (h * 31 + c.charCodeAt(0)) >>> 0;
@@ -190,7 +213,8 @@
   function visible() {
     const q = query.trim().toLowerCase();
     return places.filter((p) => (!filter || collName(p) === filter)
-      && (!q || [p.name, p.address, p.collection, p.note].some((v) => v && v.toLowerCase().includes(q))));
+      && (!catFilter || (catOf(p) || 'none') === catFilter)
+      && (!q || [p.name, p.address, p.collection, p.note, catOf(p) && catLabel(catOf(p))].some((v) => v && v.toLowerCase().includes(q))));
   }
 
   function renderMarkers(fit) {
@@ -202,7 +226,7 @@
       shown.add(p.id);
       let m = markers.get(p.id);
       if (m) m.map = null;
-      m = new G.AdvancedMarkerElement({ map, position: { lat: p.lat, lng: p.lng }, title: p.name, content: pinEl(colorFor(p.collection), initial(p.collection || p.name), p.visited) });
+      m = new G.AdvancedMarkerElement({ map, position: { lat: p.lat, lng: p.lng }, title: p.name, content: pinEl(colorFor(p.collection), catEmoji(catOf(p)) || initial(p.collection || p.name), p.visited, catOf(p) ? 'emo' : '') });
       m.addListener('click', () => openDetail(p));
       markers.set(p.id, m);
       bounds.extend({ lat: p.lat, lng: p.lng }); n++;
@@ -233,6 +257,24 @@
     names.forEach((n) => mk(n, n));
   }
 
+  // Filtre par catégorie (Restaurants, Desserts, Activités…), indépendant des collections.
+  function renderCatFilters() {
+    const nav = $('cat-filters'); nav.textContent = '';
+    const present = new Set(places.map((p) => catOf(p) || 'none'));
+    if (catFilter && !present.has(catFilter)) catFilter = null;
+    if (present.size < 2) return;
+    const mk = (label, value) => {
+      const b = el('button', 'chip'); b.type = 'button';
+      b.setAttribute('aria-pressed', String(catFilter === value));
+      b.append(label);
+      b.onclick = () => { catFilter = catFilter === value ? null : value; renderAll(true); };
+      nav.append(b);
+    };
+    mk('Tout', null);
+    CAT.list.forEach((c) => { if (present.has(c.id)) mk(`${c.emoji} ${c.label}`, c.id); });
+    if (present.has('none')) mk('Sans catégorie', 'none');
+  }
+
   function renderList() {
     const box = $('list'); box.textContent = '';
     const items = visible();
@@ -242,9 +284,10 @@
     }
     for (const p of items) {
       const b = el('button', 'row'); b.type = 'button';
-      const dot = el('span', 'dot', initial(p.collection || p.name)); dot.style.background = colorFor(p.collection);
+      const c = catOf(p);
+      const dot = el('span', 'dot' + (c ? ' emo' : ''), catEmoji(c) || initial(p.collection || p.name)); dot.style.background = colorFor(p.collection);
       const body = el('span', 'body');
-      body.append(el('div', 't', p.name + (p.visited ? ' ✓' : '')), el('div', 's', [p.collection, p.address].filter(Boolean).join(' · ') || ' '));
+      body.append(el('div', 't', p.name + (p.visited ? ' ✓' : '')), el('div', 's', [c && catLabel(c), p.collection, p.address].filter(Boolean).join(' · ') || ' '));
       if (!hasPos(p)) body.append(el('div', 'warn', 'Pas encore sur la carte'));
       b.append(dot, body); b.insertAdjacentHTML('beforeend', svgChev);
       b.onclick = () => { closeSheet('sheet-list'); openDetail(p); };
@@ -255,14 +298,44 @@
   function renderAll(fit) {
     const n = visible().length;
     $('count').textContent = `${n} lieu${n > 1 ? 'x' : ''}`;
-    renderFilters(); renderMarkers(fit); renderList();
+    renderCatFilters(); renderFilters(); renderMarkers(fit); renderList();
     checkNear();
   }
 
   async function refresh(fit) {
-    try { places = await store.list_(); renderAll(fit); }
+    try { places = await store.list_(); renderAll(fit); backfillCategories(); }
     catch (e) { toast('Chargement impossible : ' + (e.message || e)); }
     renderBanner();
+  }
+
+  // Donne une catégorie aux lieux qui n'en ont pas encore (type Google, sinon nom ou collection),
+  // une seule fois par lieu et par ouverture de l'app.
+  const catTried = new Set();
+  async function backfillCategories() {
+    if (backfillCategories.busy || store.noCategory || !store.ready) return;
+    if (store.mode === 'shared' && places.length && !('category' in places[0])) { store.noCategory = true; return; }
+    const todo = places.filter((p) => !CAT.valid(p.category) && !catTried.has(p.id)).slice(0, 60);
+    if (!todo.length) return;
+    backfillCategories.busy = true; let changed = 0;
+    try {
+      for (const p of todo) {
+        if (p.place_id && !G) continue; // on attend la carte pour lire le type Google
+        catTried.add(p.id);
+        let c = null;
+        if (p.place_id && G) {
+          try {
+            const pl = new G.Place({ id: p.place_id });
+            await pl.fetchFields({ fields: ['primaryType', 'types'] });
+            c = CAT.classify(pl.primaryType, pl.types, p);
+          } catch (e) { /* lieu Google introuvable : on devine */ }
+        }
+        c = c || CAT.guess(p);
+        if (!c) continue;
+        await store.setCategory(p.id, c);
+        p.category = c; changed++;
+      }
+    } catch (e) { store.noCategory = true; } finally { backfillCategories.busy = false; }
+    if (changed) renderAll(false);
   }
 
   function renderBanner() {
@@ -372,7 +445,7 @@
   $('f-search').addEventListener('input', searchDebounced);
   $('f-search').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); searchPlaces(); } });
 
-  const PLACE_FIELDS = ['id', 'displayName', 'formattedAddress', 'location', 'rating', 'userRatingCount', 'photos'];
+  const PLACE_FIELDS = ['id', 'displayName', 'formattedAddress', 'location', 'rating', 'userRatingCount', 'photos', 'primaryType', 'types'];
   async function pickPrediction(pr) {
     try {
       const place = pr.toPlace();
@@ -385,7 +458,9 @@
         lat: loc.lat(), lng: loc.lng(), place_id: place.id, name: place.displayName, address: place.formattedAddress,
         rating: place.rating || null, ratingCount: place.userRatingCount || null,
         photo: place.photos && place.photos[0] ? place.photos[0].getURI({ maxWidth: 300, maxHeight: 300 }) : null,
+        category: CAT.classify(place.primaryType, place.types, { name: place.displayName, collection: selectedColl }),
       });
+      if (!catTouched && draft.category) { selectedCat = draft.category; renderCatPicker(); }
       $('suggestions').textContent = '';
       showPicked();
       map.panTo({ lat: draft.lat, lng: draft.lng });
@@ -483,6 +558,7 @@
       lat: loc.lat(), lng: loc.lng(), place_id: place.id, name: place.displayName || fallbackName, address: place.formattedAddress || '',
       rating: place.rating || null, ratingCount: place.userRatingCount || null,
       photo: place.photos && place.photos[0] ? place.photos[0].getURI({ maxWidth: 200, maxHeight: 200 }) : null,
+      category: CAT.classify(place.primaryType, place.types, { name: place.displayName || fallbackName }),
     };
   }
   // Cherche un lieu sur Google (3 propositions) et garde en premier celle dont le nom ressemble le plus.
@@ -652,7 +728,8 @@
       for (const it of chosen) {
         const f = it.found;
         if (known.has(f.place_id)) { skipped++; continue; }
-        const p = { ...common, id: uid(), name: f.name, address: f.address || null, lat: f.lat, lng: f.lng, place_id: f.place_id, created_at: new Date().toISOString() };
+        const category = (catTouched && selectedCat) || f.category || CAT.guess({ name: f.name, collection: common.collection }) || null;
+        const p = { ...common, id: uid(), name: f.name, address: f.address || null, lat: f.lat, lng: f.lng, place_id: f.place_id, category, created_at: new Date().toISOString() };
         await store.save(p); known.add(f.place_id); added.push(p); n++;
       }
       closeSheet('sheet-add');
@@ -710,7 +787,7 @@
   function renderCollPicker() {
     const box = $('coll-picker'); box.textContent = '';
     const names = collections().filter((n) => n !== 'Sans collection');
-    const defaults = ['Restaurants', 'Bars', 'Cafés', 'À visiter'];
+    const defaults = ['Favoris', 'Week-end', 'En amoureux', 'Entre amis'];
     const all = [...new Set([...names, ...(names.length ? [] : defaults)])];
     if (selectedColl && !all.includes(selectedColl)) all.push(selectedColl);
     for (const n of all) {
@@ -723,6 +800,15 @@
     const add = el('button', 'chip', '+ Nouvelle'); add.type = 'button';
     add.onclick = () => { $('f-collection').hidden = false; $('f-collection').value = ''; $('f-collection').focus(); };
     box.append(add);
+  }
+  function renderCatPicker() {
+    const box = $('cat-picker'); box.textContent = '';
+    for (const c of CAT.list) {
+      const b = el('button', 'chip', `${c.emoji} ${c.label}`); b.type = 'button';
+      b.setAttribute('aria-pressed', String(selectedCat === c.id));
+      b.onclick = () => { selectedCat = selectedCat === c.id ? null : c.id; catTouched = true; renderCatPicker(); };
+      box.append(b);
+    }
   }
   function applyNewColl() {
     const v = $('f-collection').value.trim(); if (!v) return;
@@ -746,9 +832,11 @@
     ['url-msg', 'search-msg', 'caption-msg', 'save-msg'].forEach((id) => { $(id).textContent = ''; $(id).classList.remove('err'); });
     selectedColl = f.collection || (filter && filter !== 'Sans collection' ? filter : null);
     $('f-collection').hidden = true;
+    selectedCat = CAT.valid(f.category) ? f.category : (f.id ? CAT.guess(f) : (catFilter && catFilter !== 'none' ? catFilter : null));
+    catTouched = CAT.valid(f.category) || (!f.id && !!selectedCat);
     clearDraft(); sessionToken = null;
     if (hasPos(f)) setDraft({ lat: f.lat, lng: f.lng, place_id: f.place_id || null, name: f.name, address: f.address });
-    showPicked(); renderCollPicker(); checkUrl();
+    showPicked(); renderCollPicker(); renderCatPicker(); checkUrl();
     onCaption(); updateAddMany();
     openSheet('sheet-add');
     if (f.caption && !f.id && aiAvailable()) findPlaces();
@@ -767,6 +855,7 @@
       url: $('f-url').value.trim() || null,
       address: $('f-address').value.trim() || (draft && draft.address) || null,
       collection: selectedColl || null,
+      category: selectedCat || (draft && draft.category) || CAT.guess({ name, collection: selectedColl }) || null,
       note: $('f-note').value.trim() || null,
       visited: $('f-visited').checked,
       lat: draft ? draft.lat : null, lng: draft ? draft.lng : null,
@@ -792,6 +881,7 @@
     const hero = $('d-photo'); hero.style.backgroundImage = ''; hero.classList.add('none');
     $('d-name').textContent = p.name;
     const tag = $('d-collection'); tag.textContent = collName(p); tag.style.color = colorFor(p.collection);
+    const pc = catOf(p); $('d-category').hidden = !pc; $('d-category').textContent = pc ? `${catEmoji(pc)} ${catLabel(pc)}` : '';
     $('d-visited').hidden = !p.visited;
     $('d-sub').textContent = '';
     $('d-address').textContent = p.address || (hasPos(p) ? `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}` : 'Pas d\'adresse');
@@ -1205,6 +1295,7 @@
         if (!r || !r.name) continue;
         await store.save({
           id: r.id || uid(), name: String(r.name), url: r.url || null, address: r.address || null, collection: r.collection || null,
+          category: CAT.valid(r.category) ? r.category : null,
           note: r.note || null, visited: !!r.visited, place_id: r.place_id || null,
           lat: typeof r.lat === 'number' ? r.lat : null, lng: typeof r.lng === 'number' ? r.lng : null,
           created_at: r.created_at || new Date().toISOString(),
@@ -1229,6 +1320,7 @@
     await mapReady;
     autoLocate();
     renderAll(true);
+    backfillCategories();
     store.subscribe(() => refresh());
     loadInbox();
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(); loadInbox(); } });
