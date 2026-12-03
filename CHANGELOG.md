@@ -7,6 +7,17 @@ Toutes les fonctionnalités de Let's Eat, version par version. La plus récente 
 - Le bouton Réglages en haut à droite affiche maintenant la photo de profil du compte Google.
 - Sans photo de profil (ou si elle ne charge pas), il affiche l'initiale du prénom, comme avant.
 
+## 1.1.0 (03/12/2026)
+
+### Catégories de lieu
+- Chaque lieu a maintenant une catégorie : 🍽️ Restaurants, 🍰 Desserts, ☕ Cafés, 🍸 Bars, 🎡 Activités, 🛍️ Boutiques, 🛏️ Hôtels ou 📍 Autres.
+- Nouvelle ligne de pastilles sur la carte pour filtrer par catégorie. Elle se combine avec le filtre par collection (par exemple : les desserts de la collection « Week-end Lyon »).
+- La catégorie est choisie toute seule à l'ajout, d'après le type du lieu sur Google (glacier, musée, bar…), même quand l'IA ajoute plusieurs lieux d'un post. On peut la changer à la main dans le formulaire.
+- Les lieux déjà enregistrés reçoivent leur catégorie automatiquement à l'ouverture de l'app.
+- L'emoji de la catégorie s'affiche dans le repère sur la carte et dans la liste, la catégorie sur la fiche du lieu.
+- La recherche trouve aussi les lieux par catégorie (taper « dessert », par exemple).
+- Les collections proposées par défaut ne sont plus des types de lieu (Favoris, Week-end…), pour ne pas faire doublon avec les catégories.
+
 ## 1.0.0 (03/12/2026)
 
 Première version complète, telle qu'elle tourne sur https://letseat.satria.fr.

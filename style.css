@@ -259,3 +259,5 @@ textarea { resize: vertical; }
 /* Posts envoyés par le Raccourci « Let's Eat » */
 .inbox-step { margin: 0 0 10px; font-size: 14px; color: var(--muted); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .inbox-step .link { padding: 0; }
+/* Catégories : emoji dans le repère et la pastille de liste */
+.pin.emo, .row .dot.emo { font-size: 17px; font-weight: 400; }
