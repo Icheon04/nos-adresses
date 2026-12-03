@@ -71,15 +71,22 @@
 
   window.LE_CATEGORIES = {
     defaults: LIST.map((c) => c.label),
+    bases: LIST.map((c) => ({ id: c.id, label: c.label, emoji: c.emoji, color: c.color })),
+    palette: PALETTE,
     order: (n) => { const i = LIST.findIndex((c) => c.label.toLowerCase() === String(n).toLowerCase()); return i < 0 ? 100 : i; },
     name,
     info,
-    // Type Google d'abord ; s'il ne dit rien d'utile, le nom ou l'ancienne collection.
-    classify(primary, types, p) {
+    // Type de base (restaurant, dessert…) d'après Google, sinon d'après le nom ou l'ancienne collection.
+    classifyId(primary, types, p) {
       const t = fromTypes(primary, types);
-      return label(!t || t === 'autre' ? (fromWords(p && p.collection, p && p.name) || t) : t);
+      return !t || t === 'autre' ? (fromWords(p && p.collection, p && p.name) || t) : t;
     },
-    // Ancienne collection d'abord (« Restaurants », « Bars »…), puis le nom du lieu.
-    guess: (p) => (p ? label(fromWords(p.collection, p.name)) : null),
+    guessId: (p) => (p ? fromWords(p.collection, p.name) : null),
+    // Type de base que représente un nom de catégorie (« Desserts », « Glaces », « 🍕 Restos »…).
+    baseOf(n) {
+      if (!n) return null;
+      const t = info(n).text.toLowerCase();
+      return (BY_LABEL[t] && BY_LABEL[t].id) || fromWords(t);
+    },
   };
 })();

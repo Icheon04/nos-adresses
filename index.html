@@ -121,7 +121,7 @@
         <span class="group-label">Catégorie</span>
         <div id="cat-picker" class="coll-picker"></div>
         <input id="f-cat-name" type="text" maxlength="40" enterkeyhint="done" hidden>
-        <p class="hint">Choisie toute seule d'après Google quand c'est possible. Touchez une autre catégorie pour la changer.</p>
+        <p class="hint">Choisie toute seule d'après Google quand c'est possible. « ✎ Gérer » pour modifier les catégories.</p>
       </div>
 
       <div class="group">
@@ -169,18 +169,55 @@
 </div>
 
 <!-- Réglages -->
-<!-- Catégories : renommer, créer -->
+<!-- Catégories de la liste : nom, icône, couleur, ordre, suppression -->
 <div id="sheet-cats" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="cats-title">
-  <div class="sheet-card">
+  <div class="sheet-card tall">
     <div class="grabber" aria-hidden="true"></div>
     <div class="sheet-head"><h2 id="cats-title">Catégories</h2><button type="button" class="x" data-close aria-label="Fermer">✕</button></div>
-    <p class="hint">Touchez une catégorie pour la renommer : tous ses lieux suivent. Un emoji au début du nom s'affiche dans le repère (ex. « 🥐 Brunch »).</p>
-    <div id="cat-manage" class="list"></div>
-    <div class="field-row cat-new">
-      <input id="cat-new" type="text" maxlength="40" placeholder="Nouvelle catégorie" enterkeyhint="done">
-      <button type="button" id="cat-new-btn" class="mini strong">Ajouter</button>
+    <div id="cat-list-box">
+      <p class="hint">Propres à cette liste et partagées avec ses membres. Touchez une catégorie pour changer son nom, son icône ou sa couleur, ou pour la supprimer. Les flèches changent l'ordre des filtres.</p>
+      <div id="cat-manage" class="list"></div>
+      <button type="button" id="cat-new-btn" class="big">+ Nouvelle catégorie</button>
+      <p id="cat-msg" class="hint"></p>
     </div>
-    <p id="cat-msg" class="hint"></p>
+    <div id="cat-editor" hidden>
+      <div class="ce-head"><span id="ce-preview" class="dot big-badge"></span><strong id="ce-title"></strong></div>
+      <div class="group">
+        <label class="group-label" for="ce-name">Nom</label>
+        <input id="ce-name" type="text" maxlength="40" placeholder="Ex. Brunch">
+      </div>
+      <div class="group">
+        <span class="group-label">Icône de la pastille</span>
+        <div id="ce-kind" class="seg" role="group" aria-label="Type d'icône">
+          <button type="button" data-kind="emoji">Emoji</button>
+          <button type="button" data-kind="letters">2 lettres</button>
+          <button type="button" data-kind="image">Image</button>
+        </div>
+        <input id="ce-icon" type="text" autocomplete="off">
+        <div id="ce-image-row" hidden>
+          <label class="mini file-btn">Choisir une image<input id="ce-image" type="file" accept="image/*" hidden></label>
+        </div>
+      </div>
+      <div class="group">
+        <span class="group-label">Couleur</span>
+        <div id="ce-colors" class="swatches"></div>
+      </div>
+      <div class="group">
+        <label class="group-label" for="ce-base">Classement automatique</label>
+        <select id="ce-base"></select>
+        <p class="hint">À l'ajout d'un lieu de ce type sur Google, cette catégorie est choisie toute seule.</p>
+      </div>
+      <p id="ce-msg" class="hint err"></p>
+      <div class="field-row wrap">
+        <button type="button" id="ce-save" class="mini strong">Enregistrer</button>
+        <button type="button" id="ce-cancel" class="mini">Annuler</button>
+        <button type="button" id="ce-delete" class="mini danger">Supprimer</button>
+      </div>
+      <div id="ce-confirm" class="confirm" hidden>
+        <p id="ce-confirm-txt"></p>
+        <div class="field-row"><button type="button" id="ce-yes" class="mini danger strong">Supprimer</button><button type="button" id="ce-no" class="mini">Garder</button></div>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -234,7 +271,7 @@
       </div>
       <p id="backup-msg" class="hint"></p>
     </div>
-    <p class="hint" style="text-align:center">Let's Eat · version 1.4.0</p>
+    <p class="hint" style="text-align:center">Let's Eat · version 1.5.0</p>
   </div>
 </div>
 
@@ -284,7 +321,7 @@
     <section class="g-sec">
       <h3><span class="g-ico" style="background:#e8590c" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg></span>Explorer la carte</h3>
       <ul>
-        <li>Chaque repère est un lieu, coloré selon sa <strong>catégorie</strong> (🍽️ Restaurants, 🍰 Desserts, ☕ Cafés, 🍸 Bars, 🎡 Activités…), choisie toute seule d'après Google. On la change en modifiant le lieu. Pour renommer ou créer une catégorie : la pastille « ✎ Modifier » au bout des filtres, ou Réglages &gt; Catégories.</li>
+        <li>Chaque repère est un lieu, coloré selon sa <strong>catégorie</strong> (🍽️ Restaurants, 🍰 Desserts, ☕ Cafés, 🍸 Bars, 🎡 Activités…), choisie toute seule d'après Google. On la change en modifiant le lieu. Chaque liste a ses propres catégories : nom, icône (emoji, 2 lettres ou image), couleur et ordre se règlent avec la pastille « ✎ Modifier » au bout des filtres, ou Réglages &gt; Catégories.</li>
         <li>Les pastilles sous la recherche <strong>filtrent</strong> par catégorie. La pastille « Cacher les testés » masque les lieux déjà testés. La barre de recherche trouve un lieu par nom, adresse, catégorie ou note.</li>
         <li>Le bouton flèche affiche <strong>votre position</strong> (point bleu). Le bouton «&nbsp;lieux&nbsp;» ouvre la liste complète.</li>
       </ul>
