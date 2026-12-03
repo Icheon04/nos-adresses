@@ -2,6 +2,15 @@
 
 Toutes les fonctionnalités de Let's Eat, version par version. La plus récente est en haut.
 
+## 1.3.0 (03/12/2026)
+
+- Les collections disparaissent : il n'y a plus qu'une seule façon de ranger les lieux, la **Catégorie**, et une seule ligne de filtres sur la carte.
+- Les catégories sont modifiables, directement dans le formulaire d'ajout ou de modification d'un lieu : « + Nouvelle » pour en créer une, « ✎ Renommer » pour changer le nom de celle choisie (tous ses lieux suivent). On peut mettre un emoji au début du nom, il s'affiche dans le repère.
+- Une catégorie de base renommée (par exemple « Desserts » devenue « Sucré ») reste choisie automatiquement pour les nouveaux lieux du même type.
+- Les repères et la liste prennent la couleur de la catégorie.
+- Nouvelle pastille « Cacher les testés » au début des filtres : masque les lieux déjà testés sur la carte et dans la liste. Le choix est gardé à la prochaine ouverture.
+- Les anciennes collections restent enregistrées dans la base, mais ne sont plus affichées.
+
 ## 1.2.0 (03/12/2026)
 
 - Le bouton Réglages en haut à droite affiche maintenant la photo de profil du compte Google.

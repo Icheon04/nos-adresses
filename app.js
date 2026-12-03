@@ -4,7 +4,6 @@
 
   const CFG = window.APP_CONFIG || {};
   const $ = (id) => document.getElementById(id);
-  const PALETTE = ['#e8590c', '#7048e8', '#d6336c', '#1c7ed6', '#0ca678', '#f59f00', '#c2255c', '#1098ad', '#5c940d', '#ae3ec9'];
   const svgCheck = '<svg viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg>';
   const svgPin = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>';
   const svgChev = '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
@@ -113,6 +112,15 @@
       if (error) throw error;
       return data;
     },
+    async renameCategory(ids, category) {
+      if (!ids.length) return;
+      if (this.mode === 'local') {
+        const all = readLocal(); all.forEach((x) => { if (ids.includes(x.id)) x.category = category; }); writeLocal(all);
+        return;
+      }
+      const { error } = await sb.from('places').update({ category }).in('id', ids);
+      if (error) throw error;
+    },
     async setCategory(id, category) {
       if (this.mode === 'local') {
         const all = readLocal(); const x = all.find((y) => y.id === id);
@@ -135,7 +143,6 @@
 
   // ---------- État ----------
   let places = [];
-  let filter = null;
   let query = '';
   let picking = false;
   let current = null;
@@ -144,7 +151,6 @@
   let markers = new Map();  // id -> marker
   let draftMarker = null;
   let draft = null;         // {lat, lng, place_id?, name?, address?, photo?, rating?, ratingCount?}
-  let selectedColl = null;
   let sessionToken = null;
   let catFilter = null;     // catégorie filtrée sur la carte ('none' = sans catégorie)
   let selectedCat = null;   // catégorie choisie dans le formulaire
@@ -152,17 +158,25 @@
 
   const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(16) + Math.random().toString(16).slice(2));
   const hasPos = (p) => typeof p.lat === 'number' && typeof p.lng === 'number';
-  const collName = (p) => p.collection || 'Sans collection';
   const CAT = window.LE_CATEGORIES;
-  // Catégorie enregistrée, sinon devinée d'après la collection ou le nom.
-  const catOf = (p) => (CAT.valid(p.category) ? p.category : CAT.guess(p));
-  const catLabel = (id) => (CAT.get(id) || { label: 'Sans catégorie' }).label;
-  const catEmoji = (id) => (CAT.get(id) || {}).emoji || '';
-  function colorFor(name) {
-    if (!name || name === 'Sans collection') return '#8e8e93';
-    let h = 0; for (const c of name.toLowerCase()) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-    return PALETTE[h % PALETTE.length];
+  // Nom de la catégorie enregistrée, sinon devinée d'après l'ancienne collection ou le nom du lieu.
+  const catOf = (p) => CAT.name(p.category) || mapCat(CAT.guess(p));
+  const catLabel = (n) => (n ? CAT.info(n).label : 'Sans catégorie');
+  const catEmoji = (n) => CAT.info(n).emoji;
+  const catColor = (n) => CAT.info(n).color;
+  const sameCat = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+  // Catégories de base renommées (« Desserts » → « Sucré ») : les lieux classés ensuite suivent le nouveau nom.
+  const ALIAS_KEY = 'nos-adresses.catAlias.v1';
+  let catAlias = {}; try { catAlias = JSON.parse(localStorage.getItem(ALIAS_KEY) || '{}') || {}; } catch (e) { /* rien */ }
+  const mapCat = (n) => (n && catAlias[n.toLowerCase()]) || n;
+  // Catégories utilisées dans la liste, dans l'ordre de base puis par ordre alphabétique.
+  function categories() {
+    const seen = new Map();
+    for (const p of places) { const c = catOf(p); if (c && !seen.has(c.toLowerCase())) seen.set(c.toLowerCase(), c); }
+    return [...seen.values()].sort((a, b) => (CAT.order(a) - CAT.order(b)) || a.localeCompare(b, 'fr'));
   }
+  const HIDE_KEY = 'nos-adresses.hideVisited.v1';
+  let hideVisited = false; try { hideVisited = localStorage.getItem(HIDE_KEY) === '1'; } catch (e) { /* rien */ }
   const initial = (s) => (s || '?').trim().charAt(0).toUpperCase() || '?';
   function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
   function toast(msg) { const t = $('toast'); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, 3000); }
@@ -214,9 +228,9 @@
   // ---------- Rendu ----------
   function visible() {
     const q = query.trim().toLowerCase();
-    return places.filter((p) => (!filter || collName(p) === filter)
-      && (!catFilter || (catOf(p) || 'none') === catFilter)
-      && (!q || [p.name, p.address, p.collection, p.note, catOf(p) && catLabel(catOf(p))].some((v) => v && v.toLowerCase().includes(q))));
+    return places.filter((p) => (!hideVisited || !p.visited)
+      && (!catFilter || (catFilter === 'none' ? !catOf(p) : sameCat(catOf(p), catFilter)))
+      && (!q || [p.name, p.address, p.note, catOf(p)].some((v) => v && v.toLowerCase().includes(q))));
   }
 
   function renderMarkers(fit) {
@@ -228,7 +242,7 @@
       shown.add(p.id);
       let m = markers.get(p.id);
       if (m) m.map = null;
-      m = new G.AdvancedMarkerElement({ map, position: { lat: p.lat, lng: p.lng }, title: p.name, content: pinEl(colorFor(p.collection), catEmoji(catOf(p)) || initial(p.collection || p.name), p.visited, catOf(p) ? 'emo' : '') });
+      m = new G.AdvancedMarkerElement({ map, position: { lat: p.lat, lng: p.lng }, title: p.name, content: pinEl(catColor(catOf(p)), catEmoji(catOf(p)) || initial(p.name), p.visited, catOf(p) ? 'emo' : '') });
       m.addListener('click', () => openDetail(p));
       markers.set(p.id, m);
       bounds.extend({ lat: p.lat, lng: p.lng }); n++;
@@ -240,41 +254,35 @@
     }
   }
 
-  function collections() { return [...new Set(places.map(collName))].sort((a, b) => a.localeCompare(b, 'fr')); }
-
-  function renderFilters() {
-    const nav = $('filters'); nav.textContent = '';
-    const names = collections();
-    if (filter && !names.includes(filter)) filter = null;
-    if (names.length < 2) return;
-    const mk = (label, value) => {
-      const b = el('button', 'chip'); b.type = 'button';
-      b.setAttribute('aria-pressed', String(filter === value));
-      if (value) { const d = el('span', 'dot'); d.style.background = colorFor(value); b.append(d); }
-      b.append(label);
-      b.onclick = () => { filter = filter === value ? null : value; renderAll(true); };
-      nav.append(b);
-    };
-    mk('Tout', null);
-    names.forEach((n) => mk(n, n));
-  }
-
-  // Filtre par catégorie (Restaurants, Desserts, Activités…), indépendant des collections.
+  // Filtre par catégorie (Restaurants, Desserts, Activités…) et bouton pour cacher les lieux déjà testés.
   function renderCatFilters() {
     const nav = $('cat-filters'); nav.textContent = '';
-    const present = new Set(places.map((p) => catOf(p) || 'none'));
-    if (catFilter && !present.has(catFilter)) catFilter = null;
-    if (present.size < 2) return;
+    const names = categories(); const none = places.some((p) => !catOf(p));
+    if (catFilter && (catFilter === 'none' ? !none : !names.some((n) => sameCat(n, catFilter)))) catFilter = null;
+    const anyVisited = places.some((p) => p.visited);
+    if (anyVisited || hideVisited) {
+      const h = el('button', 'chip hide-visited', hideVisited ? 'Testés cachés' : 'Cacher les testés'); h.type = 'button';
+      h.setAttribute('aria-pressed', String(hideVisited));
+      h.insertAdjacentHTML('afterbegin', hideVisited
+        ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 9 6 9 6a17 17 0 0 1-2.6 3.2M6.6 6.6C4.3 8.1 3 12 3 12s4 6 9 6a8.6 8.6 0 0 0 4.4-1.2"/></svg>'
+        : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12s4-6 9-6 9 6 9 6-4 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.5"/></svg>');
+      h.onclick = () => {
+        hideVisited = !hideVisited; try { localStorage.setItem(HIDE_KEY, hideVisited ? '1' : '0'); } catch (e) { /* rien */ }
+        renderAll(false); toast(hideVisited ? 'Lieux déjà testés cachés' : 'Lieux déjà testés affichés');
+      };
+      nav.append(h);
+    }
+    if (names.length + (none ? 1 : 0) < 2) return;
     const mk = (label, value) => {
       const b = el('button', 'chip'); b.type = 'button';
-      b.setAttribute('aria-pressed', String(catFilter === value));
+      b.setAttribute('aria-pressed', String(catFilter === value || sameCat(catFilter, value)));
       b.append(label);
       b.onclick = () => { catFilter = catFilter === value ? null : value; renderAll(true); };
       nav.append(b);
     };
     mk('Tout', null);
-    CAT.list.forEach((c) => { if (present.has(c.id)) mk(`${c.emoji} ${c.label}`, c.id); });
-    if (present.has('none')) mk('Sans catégorie', 'none');
+    names.forEach((n) => mk(catLabel(n), n));
+    if (none) mk('Sans catégorie', 'none');
   }
 
   function renderList() {
@@ -287,9 +295,9 @@
     for (const p of items) {
       const b = el('button', 'row'); b.type = 'button';
       const c = catOf(p);
-      const dot = el('span', 'dot' + (c ? ' emo' : ''), catEmoji(c) || initial(p.collection || p.name)); dot.style.background = colorFor(p.collection);
+      const dot = el('span', 'dot' + (c ? ' emo' : ''), catEmoji(c) || initial(p.name)); dot.style.background = catColor(c);
       const body = el('span', 'body');
-      body.append(el('div', 't', p.name + (p.visited ? ' ✓' : '')), el('div', 's', [c && catLabel(c), p.collection, p.address].filter(Boolean).join(' · ') || ' '));
+      body.append(el('div', 't', p.name + (p.visited ? ' ✓' : '')), el('div', 's', [c, p.address].filter(Boolean).join(' · ') || ' '));
       if (!hasPos(p)) body.append(el('div', 'warn', 'Pas encore sur la carte'));
       b.append(dot, body); b.insertAdjacentHTML('beforeend', svgChev);
       b.onclick = () => { closeSheet('sheet-list'); openDetail(p); };
@@ -300,7 +308,7 @@
   function renderAll(fit) {
     const n = visible().length;
     $('count').textContent = `${n} lieu${n > 1 ? 'x' : ''}`;
-    renderCatFilters(); renderFilters(); renderMarkers(fit); renderList();
+    renderCatFilters(); renderMarkers(fit); renderList();
     checkNear();
   }
 
@@ -316,7 +324,7 @@
   async function backfillCategories() {
     if (backfillCategories.busy || store.noCategory || !store.ready) return;
     if (store.mode === 'shared' && places.length && !('category' in places[0])) { store.noCategory = true; return; }
-    const todo = places.filter((p) => !CAT.valid(p.category) && !catTried.has(p.id)).slice(0, 60);
+    const todo = places.filter((p) => !p.category && !catTried.has(p.id)).slice(0, 60);
     if (!todo.length) return;
     backfillCategories.busy = true; let changed = 0;
     try {
@@ -328,10 +336,10 @@
           try {
             const pl = new G.Place({ id: p.place_id });
             await pl.fetchFields({ fields: ['primaryType', 'types'] });
-            c = CAT.classify(pl.primaryType, pl.types, p);
+            c = mapCat(CAT.classify(pl.primaryType, pl.types, p));
           } catch (e) { /* lieu Google introuvable : on devine */ }
         }
-        c = c || CAT.guess(p);
+        c = c || mapCat(CAT.guess(p));
         if (!c) continue;
         await store.setCategory(p.id, c);
         p.category = c; changed++;
@@ -478,7 +486,7 @@
         lat: loc.lat(), lng: loc.lng(), place_id: place.id, name: place.displayName, address: place.formattedAddress,
         rating: place.rating || null, ratingCount: place.userRatingCount || null,
         photo: place.photos && place.photos[0] ? place.photos[0].getURI({ maxWidth: 300, maxHeight: 300 }) : null,
-        category: CAT.classify(place.primaryType, place.types, { name: place.displayName, collection: selectedColl }),
+        category: mapCat(CAT.classify(place.primaryType, place.types, { name: place.displayName })),
       });
       if (!catTouched && draft.category) { selectedCat = draft.category; renderCatPicker(); }
       $('suggestions').textContent = '';
@@ -578,7 +586,7 @@
       lat: loc.lat(), lng: loc.lng(), place_id: place.id, name: place.displayName || fallbackName, address: place.formattedAddress || '',
       rating: place.rating || null, ratingCount: place.userRatingCount || null,
       photo: place.photos && place.photos[0] ? place.photos[0].getURI({ maxWidth: 200, maxHeight: 200 }) : null,
-      category: CAT.classify(place.primaryType, place.types, { name: place.displayName || fallbackName }),
+      category: mapCat(CAT.classify(place.primaryType, place.types, { name: place.displayName || fallbackName })),
     };
   }
   // Cherche un lieu sur Google (3 propositions) et garde en premier celle dont le nom ressemble le plus.
@@ -738,7 +746,7 @@
     const chosen = aiChecked(); if (!chosen.length) return;
     const msg = $('save-msg'); msg.classList.remove('err'); msg.textContent = '';
     const common = {
-      url: $('f-url').value.trim() || null, collection: selectedColl || null,
+      url: $('f-url').value.trim() || null,
       note: $('f-note').value.trim() || null, visited: $('f-visited').checked,
     };
     const known = new Set(places.map((p) => p.place_id).filter(Boolean));
@@ -748,7 +756,7 @@
       for (const it of chosen) {
         const f = it.found;
         if (known.has(f.place_id)) { skipped++; continue; }
-        const category = (catTouched && selectedCat) || f.category || CAT.guess({ name: f.name, collection: common.collection }) || null;
+        const category = (catTouched && selectedCat) || f.category || mapCat(CAT.guess({ name: f.name })) || null;
         const p = { ...common, id: uid(), name: f.name, address: f.address || null, lat: f.lat, lng: f.lng, place_id: f.place_id, category, created_at: new Date().toISOString() };
         await store.save(p); known.add(f.place_id); added.push(p); n++;
       }
@@ -803,39 +811,59 @@
     } catch (e) { $('f-url').focus(); toast('Touchez le champ, puis « Coller »'); }
   };
 
-  // Collections
-  function renderCollPicker() {
-    const box = $('coll-picker'); box.textContent = '';
-    const names = collections().filter((n) => n !== 'Sans collection');
-    const defaults = ['Favoris', 'Week-end', 'En amoureux', 'Entre amis'];
-    const all = [...new Set([...names, ...(names.length ? [] : defaults)])];
-    if (selectedColl && !all.includes(selectedColl)) all.push(selectedColl);
+  // Catégorie
+  // Comme pour le nom d'un lieu : on choisit, on crée (« + Nouvelle ») ou on renomme (« Renommer »).
+  let catEdit = null; // null | 'new' | 'rename'
+  function renderCatPicker() {
+    const box = $('cat-picker'); box.textContent = '';
+    const used = categories();
+    const all = used.length ? [...used] : [...CAT.defaults];
+    if (selectedCat && !all.some((n) => sameCat(n, selectedCat))) all.push(selectedCat);
     for (const n of all) {
-      const b = el('button', 'chip'); b.type = 'button';
-      const d = el('span', 'dot'); d.style.background = colorFor(n); b.append(d, n);
-      b.setAttribute('aria-pressed', String(selectedColl === n));
-      b.onclick = () => { selectedColl = selectedColl === n ? null : n; $('f-collection').hidden = true; renderCollPicker(); };
+      const b = el('button', 'chip', catLabel(n)); b.type = 'button';
+      b.setAttribute('aria-pressed', String(sameCat(selectedCat, n)));
+      b.onclick = () => { selectedCat = sameCat(selectedCat, n) ? null : n; catTouched = true; closeCatEdit(); renderCatPicker(); };
       box.append(b);
     }
     const add = el('button', 'chip', '+ Nouvelle'); add.type = 'button';
-    add.onclick = () => { $('f-collection').hidden = false; $('f-collection').value = ''; $('f-collection').focus(); };
+    add.onclick = () => openCatEdit('new');
     box.append(add);
-  }
-  function renderCatPicker() {
-    const box = $('cat-picker'); box.textContent = '';
-    for (const c of CAT.list) {
-      const b = el('button', 'chip', `${c.emoji} ${c.label}`); b.type = 'button';
-      b.setAttribute('aria-pressed', String(selectedCat === c.id));
-      b.onclick = () => { selectedCat = selectedCat === c.id ? null : c.id; catTouched = true; renderCatPicker(); };
-      box.append(b);
+    if (selectedCat && used.some((n) => sameCat(n, selectedCat))) {
+      const ren = el('button', 'chip', '✎ Renommer'); ren.type = 'button';
+      ren.onclick = () => openCatEdit('rename');
+      box.append(ren);
     }
   }
-  function applyNewColl() {
-    const v = $('f-collection').value.trim(); if (!v) return;
-    selectedColl = v; $('f-collection').hidden = true; renderCollPicker();
+  function openCatEdit(mode) {
+    catEdit = mode; const inp = $('f-cat-name');
+    inp.placeholder = mode === 'rename' ? `Nouveau nom pour « ${selectedCat} »` : 'Nom de la catégorie (un emoji au début si vous voulez)';
+    inp.value = mode === 'rename' ? selectedCat : '';
+    inp.hidden = false; inp.focus();
   }
-  $('f-collection').addEventListener('change', applyNewColl);
-  $('f-collection').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyNewColl(); } });
+  function closeCatEdit() { catEdit = null; $('f-cat-name').hidden = true; }
+  async function applyCatEdit() {
+    const v = $('f-cat-name').value.trim().replace(/\s+/g, ' ').slice(0, 40); const mode = catEdit;
+    if (!mode) return;
+    closeCatEdit();
+    if (!v) { renderCatPicker(); return; }
+    if (mode === 'new') { selectedCat = categories().find((n) => sameCat(n, v)) || v; catTouched = true; renderCatPicker(); return; }
+    const old = selectedCat; if (!old || old === v) { renderCatPicker(); return; }
+    const ids = places.filter((p) => sameCat(catOf(p), old)).map((p) => p.id);
+    try {
+      await store.renameCategory(ids, v);
+      places.forEach((p) => { if (ids.includes(p.id)) p.category = v; });
+      if (sameCat(catFilter, old)) catFilter = v;
+      for (const k of Object.keys(catAlias)) if (sameCat(catAlias[k], old)) catAlias[k] = v;
+      if (CAT.defaults.some((d) => sameCat(d, old))) catAlias[old.toLowerCase()] = v;
+      try { localStorage.setItem(ALIAS_KEY, JSON.stringify(catAlias)); } catch (e) { /* rien */ }
+      selectedCat = v; catTouched = true;
+      renderAll(false); renderCatPicker();
+      toast(`« ${old} » renommée en « ${v} »` + (ids.length ? ` (${ids.length} lieu${ids.length > 1 ? 'x' : ''})` : ''));
+    } catch (e) { toast('Renommage impossible : ' + (e.message || e)); renderCatPicker(); }
+  }
+  $('f-cat-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyCatEdit(); } if (e.key === 'Escape') { closeCatEdit(); } });
+  $('f-cat-name').addEventListener('change', applyCatEdit);
+
 
   function openAdd(p) {
     const f = p || {};
@@ -850,13 +878,12 @@
     $('f-note').value = f.note || '';
     $('f-visited').checked = !!f.visited;
     ['url-msg', 'search-msg', 'caption-msg', 'save-msg'].forEach((id) => { $(id).textContent = ''; $(id).classList.remove('err'); });
-    selectedColl = f.collection || (filter && filter !== 'Sans collection' ? filter : null);
-    $('f-collection').hidden = true;
-    selectedCat = CAT.valid(f.category) ? f.category : (f.id ? CAT.guess(f) : (catFilter && catFilter !== 'none' ? catFilter : null));
-    catTouched = CAT.valid(f.category) || (!f.id && !!selectedCat);
+    selectedCat = CAT.name(f.category) || (f.id ? mapCat(CAT.guess(f)) : (catFilter && catFilter !== 'none' ? catFilter : null));
+    catTouched = !!CAT.name(f.category) || (!f.id && !!selectedCat);
+    $('f-cat-name').hidden = true;
     clearDraft(); sessionToken = null;
     if (hasPos(f)) setDraft({ lat: f.lat, lng: f.lng, place_id: f.place_id || null, name: f.name, address: f.address });
-    showPicked(); renderCollPicker(); renderCatPicker(); checkUrl();
+    showPicked(); renderCatPicker(); checkUrl();
     onCaption(); updateAddMany();
     openSheet('sheet-add');
     if (f.caption && !f.id && aiAvailable()) findPlaces();
@@ -865,6 +892,7 @@
   $('form-add').addEventListener('submit', async (e) => {
     e.preventDefault();
     const msg = $('save-msg'); msg.classList.remove('err');
+    if (catEdit === 'new') applyCatEdit();
     if (aiChecked().length) { saveMany(); return; }
     const name = ($('f-name').value || (draft && draft.name) || $('f-search').value).trim();
     if (!name) { msg.textContent = 'Choisissez un lieu, ou placez le repère à la main.'; msg.classList.add('err'); $('f-search').focus(); return; }
@@ -874,8 +902,7 @@
       ...old, id, name,
       url: $('f-url').value.trim() || null,
       address: $('f-address').value.trim() || (draft && draft.address) || null,
-      collection: selectedColl || null,
-      category: selectedCat || (draft && draft.category) || CAT.guess({ name, collection: selectedColl }) || null,
+      category: selectedCat || (draft && draft.category) || mapCat(CAT.guess({ name, collection: old.collection })) || null,
       note: $('f-note').value.trim() || null,
       visited: $('f-visited').checked,
       lat: draft ? draft.lat : null, lng: draft ? draft.lng : null,
@@ -900,8 +927,7 @@
     current = p;
     const hero = $('d-photo'); hero.style.backgroundImage = ''; hero.classList.add('none');
     $('d-name').textContent = p.name;
-    const tag = $('d-collection'); tag.textContent = collName(p); tag.style.color = colorFor(p.collection);
-    const pc = catOf(p); $('d-category').hidden = !pc; $('d-category').textContent = pc ? `${catEmoji(pc)} ${catLabel(pc)}` : '';
+    const pc = catOf(p); $('d-category').hidden = !pc; $('d-category').textContent = pc ? catLabel(pc) : ''; $('d-category').style.color = pc ? catColor(pc) : '';
     $('d-visited').hidden = !p.visited;
     $('d-sub').textContent = '';
     $('d-address').textContent = p.address || (hasPos(p) ? `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}` : 'Pas d\'adresse');
@@ -1315,7 +1341,7 @@
         if (!r || !r.name) continue;
         await store.save({
           id: r.id || uid(), name: String(r.name), url: r.url || null, address: r.address || null, collection: r.collection || null,
-          category: CAT.valid(r.category) ? r.category : null,
+          category: CAT.name(r.category),
           note: r.note || null, visited: !!r.visited, place_id: r.place_id || null,
           lat: typeof r.lat === 'number' ? r.lat : null, lng: typeof r.lng === 'number' ? r.lng : null,
           created_at: r.created_at || new Date().toISOString(),

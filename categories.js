@@ -1,16 +1,16 @@
-/* Catégories de lieu (Restaurant, Dessert, Café…) : liste fixe, devinée depuis le type Google Places ou le nom. */
+/* Catégories de lieu (Restaurants, Desserts, Cafés… et celles qu'on crée) : devinées depuis le type Google Places ou le nom. */
 (function () {
   'use strict';
 
   const LIST = [
-    { id: 'restaurant', label: 'Restaurants', emoji: '🍽️' },
-    { id: 'dessert', label: 'Desserts', emoji: '🍰' },
-    { id: 'cafe', label: 'Cafés', emoji: '☕' },
-    { id: 'bar', label: 'Bars', emoji: '🍸' },
-    { id: 'activite', label: 'Activités', emoji: '🎡' },
-    { id: 'boutique', label: 'Boutiques', emoji: '🛍️' },
-    { id: 'hotel', label: 'Hôtels', emoji: '🛏️' },
-    { id: 'autre', label: 'Autres', emoji: '📍' },
+    { id: 'restaurant', label: 'Restaurants', emoji: '🍽️', color: '#e8590c' },
+    { id: 'dessert', label: 'Desserts', emoji: '🍰', color: '#d6336c' },
+    { id: 'cafe', label: 'Cafés', emoji: '☕', color: '#a0522d' },
+    { id: 'bar', label: 'Bars', emoji: '🍸', color: '#7048e8' },
+    { id: 'activite', label: 'Activités', emoji: '🎡', color: '#0ca678' },
+    { id: 'boutique', label: 'Boutiques', emoji: '🛍️', color: '#1c7ed6' },
+    { id: 'hotel', label: 'Hôtels', emoji: '🛏️', color: '#1098ad' },
+    { id: 'autre', label: 'Autres', emoji: '📍', color: '#868e96' },
   ];
   const BY_ID = Object.fromEntries(LIST.map((c) => [c.id, c]));
 
@@ -50,17 +50,36 @@
     return null;
   }
 
+  // Les catégories sont enregistrées par leur nom (« Desserts », « Brunch »…), modifiable par l'utilisateur.
+  // Les noms de base ont un emoji et une couleur ; un nom perso peut commencer par son propre emoji.
+  const PALETTE = ['#e8590c', '#7048e8', '#d6336c', '#1c7ed6', '#0ca678', '#f59f00', '#c2255c', '#1098ad', '#5c940d', '#ae3ec9'];
+  const EMOJI_RE = /^((?:\p{Extended_Pictographic}|\p{Regional_Indicator})(?:[️‍⃣]|\p{Extended_Pictographic}|\p{Emoji_Modifier})*)\s*/u;
+  const BY_LABEL = Object.fromEntries(LIST.map((c) => [c.label.toLowerCase(), c]));
+  const label = (id) => (id && BY_ID[id] ? BY_ID[id].label : null);
+  // Valeur enregistrée → nom affiché (la v1.1.0 enregistrait un identifiant : « dessert »).
+  const name = (v) => { const s = String(v || '').trim(); return s ? (label(s) || s) : null; };
+  function info(n) {
+    if (!n) return { name: null, text: '', emoji: '', color: '#8e8e93' };
+    const m = n.match(EMOJI_RE);
+    const text = m ? n.slice(m[0].length) : n;
+    const base = BY_LABEL[text.toLowerCase()];
+    const emoji = m ? m[1] : base ? base.emoji : (BY_ID[fromWords(n)] || {}).emoji || '';
+    let color = base ? base.color : null;
+    if (!color) { let h = 0; for (const c of n.toLowerCase()) h = (h * 31 + c.charCodeAt(0)) >>> 0; color = PALETTE[h % PALETTE.length]; }
+    return { name: n, text, emoji, color, label: emoji ? `${emoji} ${text}` : n };
+  }
+
   window.LE_CATEGORIES = {
-    list: LIST,
-    get: (id) => BY_ID[id] || null,
-    valid: (id) => !!BY_ID[id],
-    fromTypes,
-    // Type Google d'abord ; s'il ne dit rien d'utile, le nom ou la collection.
+    defaults: LIST.map((c) => c.label),
+    order: (n) => { const i = LIST.findIndex((c) => c.label.toLowerCase() === String(n).toLowerCase()); return i < 0 ? 100 : i; },
+    name,
+    info,
+    // Type Google d'abord ; s'il ne dit rien d'utile, le nom ou l'ancienne collection.
     classify(primary, types, p) {
       const t = fromTypes(primary, types);
-      return !t || t === 'autre' ? (fromWords(p && p.collection, p && p.name) || t) : t;
+      return label(!t || t === 'autre' ? (fromWords(p && p.collection, p && p.name) || t) : t);
     },
-    // Collection d'abord (« Restaurants », « Bars »…), puis le nom du lieu.
-    guess: (p) => (p ? fromWords(p.collection, p.name) : null),
+    // Ancienne collection d'abord (« Restaurants », « Bars »…), puis le nom du lieu.
+    guess: (p) => (p ? label(fromWords(p.collection, p.name)) : null),
   };
 })();
