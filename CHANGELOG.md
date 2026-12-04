@@ -2,6 +2,15 @@
 
 Toutes les fonctionnalités de Let's Eat, version par version. La plus récente est en haut.
 
+## 1.6.0 (04/12/2026)
+
+### Une IA beaucoup moins chère
+- L'IA qui lit les légendes Instagram passe de Claude Opus 5.5 à **Claude Haiku 5.5**, un modèle environ 40 fois moins cher, largement suffisant pour repérer des noms de restaurants et des adresses dans un texte ou une capture.
+- L'enquête sur le web (quand Google ne trouve pas un lieu) se lance moins souvent : seulement si Google ne trouve rien, trouve un nom différent, ou si l'IA ne connaît pas la ville. Avant, elle partait aussi pour les lieux que Google avait pourtant bien trouvés.
+- Chaque enquête fait au plus 2 recherches web au lieu de 3 (chaque recherche coûte 1 centime).
+- Résultat attendu : plusieurs fois moins cher. La lecture de la légende ne coûte presque plus rien ; ce qui reste, ce sont surtout les recherches web (1 centime chacune), d'où les deux changements ci-dessus.
+- Pour revenir à un modèle plus puissant sans changer le code, on peut ajouter dans Supabase le secret CLAUDE_MODEL (lecture de la légende) ou CLAUDE_MODEL_ENQUETE (enquête web), par exemple « claude-sonnet-5-5 ».
+
 ## 1.5.0 (03/12/2026)
 
 ### Catégories entièrement personnalisables, propres à chaque liste

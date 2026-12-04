@@ -677,7 +677,8 @@
     it.found = all[0]; it.alts = all.slice(1);
     it.doubt = best < 0;
   }
-  const needsMore = (it) => !it.found || it.doubt || it.confidence === 'basse';
+  // Enquête web (payante) seulement si Google n'a rien trouvé, a trouvé un nom différent, ou si l'IA devinait sans connaître la ville.
+  const needsMore = (it) => !it.found || it.doubt || (it.confidence === 'basse' && !it.city);
   function finalize(items) {
     const known = new Set(places.map((p) => p.place_id).filter(Boolean));
     for (const it of items) {

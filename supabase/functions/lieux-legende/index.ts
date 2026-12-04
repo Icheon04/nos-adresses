@@ -17,7 +17,15 @@ const CORS = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json" } });
 
-const MODEL = Deno.env.get("CLAUDE_MODEL") || "claude-opus-5-5";
+// Modèle : Claude Haiku 5.5, environ 40 fois moins cher qu'Opus et suffisant pour lire une légende.
+// Pour changer sans toucher au code : secrets Supabase CLAUDE_MODEL (lecture) et CLAUDE_MODEL_ENQUETE (enquête web),
+// par exemple "claude-sonnet-5-5" pour une enquête plus poussée.
+const MODEL = Deno.env.get("CLAUDE_MODEL") || "claude-haiku-5-5";
+const MODEL_ENQUETE = Deno.env.get("CLAUDE_MODEL_ENQUETE") || MODEL;
+// Haiku n'a pas de modèle de secours côté serveur : on ne l'active que pour les autres modèles.
+const secours = (model: string) => model.startsWith("claude-haiku")
+  ? {}
+  : { betas: ["server-side-fallback-2026-07-01"] as any, fallbacks: "default" as const };
 
 const INDICES = `Indices à exploiter, du plus fiable au moins fiable :
 1. Une adresse écrite (📍, « adresse : », numéro + rue, code postal).
@@ -42,7 +50,7 @@ Règles :
 
 const INVESTIGATE = `Tu aides à retrouver l'adresse exacte de lieux cités dans un post Instagram, que Google Maps n'a pas trouvés avec la simple recherche par nom.
 ${INDICES}
-Méthode : commence par relire la légende et les images. Puis utilise la recherche web pour vérifier : nom exact de l'établissement derrière un @compte, site officiel, page Google Maps, TheFork, Tripadvisor, articles de presse. Pour une chaîne, choisis l'adresse qui correspond à la ville ou au quartier du post. Fais au plus 3 recherches.
+Méthode : commence par relire la légende et les images. Puis utilise la recherche web pour vérifier : nom exact de l'établissement derrière un @compte, site officiel, page Google Maps, TheFork, Tripadvisor, articles de presse. Pour une chaîne, choisis l'adresse qui correspond à la ville ou au quartier du post. Fais au plus 2 recherches.
 Termine TOUJOURS en appelant l'outil « lieux » une seule fois, avec un élément par lieu demandé (même ordre) :
 - name : nom officiel de l'établissement.
 - city, address : ville et adresse trouvées (address vide si introuvable, n'invente rien).
@@ -116,8 +124,7 @@ async function extract(client: Anthropic, content: Anthropic.Beta.BetaContentBlo
     max_tokens: 4000,
     system: EXTRACT,
     output_config: { effort: "low", format: { type: "json_schema", schema: SCHEMA } },
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
+    ...secours(MODEL),
     messages: [{ role: "user", content }],
   });
   if (res.stop_reason === "refusal") return [];
@@ -128,19 +135,18 @@ async function extract(client: Anthropic, content: Anthropic.Beta.BetaContentBlo
 // Temps 2 : enquête sur le web, seulement pour les lieux que Google n'a pas trouvés.
 async function investigate(client: Anthropic, content: Anthropic.Beta.BetaContentBlockParam[]) {
   const tools: Anthropic.Beta.BetaToolUnion[] = [
-    { type: "web_search_20260209", name: "web_search", max_uses: 3, user_location: { type: "approximate", country: "FR", timezone: "Europe/Paris" } },
+    { type: "web_search_20260209", name: "web_search", max_uses: 2, user_location: { type: "approximate", country: "FR", timezone: "Europe/Paris" } },
     { name: "lieux", description: "Donne le résultat final : un élément par lieu demandé, dans le même ordre.", strict: true, input_schema: SCHEMA as any },
   ];
   const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content }];
   for (let i = 0; i < 5; i++) {
     const res = await client.beta.messages.create({
-      model: MODEL,
+      model: MODEL_ENQUETE,
       max_tokens: 8000,
       system: INVESTIGATE,
       tools,
       output_config: { effort: "low" },
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
+      ...secours(MODEL_ENQUETE),
       messages,
     });
     const call = res.content.find((b) => b.type === "tool_use" && b.name === "lieux") as any;
