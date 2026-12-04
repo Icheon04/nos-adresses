@@ -2,7 +2,7 @@
 
 Toutes les fonctionnalités de Let's Eat, version par version. La plus récente est en haut.
 
-## 1.6.0 (04/12/2026)
+## 1.7.0 (04/12/2026)
 
 ### Une IA beaucoup moins chère
 - L'IA qui lit les légendes Instagram passe de Claude Opus 5.5 à **Claude Haiku 5.5**, un modèle environ 40 fois moins cher, largement suffisant pour repérer des noms de restaurants et des adresses dans un texte ou une capture.
